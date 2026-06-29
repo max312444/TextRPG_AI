@@ -93,6 +93,11 @@ export async function streamGameMessage(player_id, message, { onText, onTool, on
   }
 }
 
+export async function getSkills(player_id) {
+  const res = await fetch(`${BASE}/player/${player_id}/skills`)
+  return res.json()
+}
+
 // ── 히스토리 ─────────────────────────────────────────────────
 
 export async function getHistory(player_id, limit = 50) {

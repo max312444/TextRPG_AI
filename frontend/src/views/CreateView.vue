@@ -71,8 +71,10 @@
 import { ref, watch, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import * as api from '../api/index.js'
+import { useGameStore } from '../stores/game.js'
 
 const router  = useRouter()
+const store   = useGameStore()
 const stories = ref([])
 const loading = ref(false)
 const error   = ref('')
@@ -138,8 +140,14 @@ async function handleCreate() {
     })
 
     if (result.player_id) {
+      // 프론트엔드 상태 완전 초기화
+      store.resetGame()
+      localStorage.clear()
+
+      // 새 캐릭터 전용 플래그
       localStorage.setItem('player_id', result.player_id)
       localStorage.setItem('player_name', result.name)
+      localStorage.setItem('is_new_game', 'true')
       router.push('/game')
     } else {
       error.value = result.detail || '생성 실패'

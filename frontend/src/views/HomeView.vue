@@ -16,12 +16,18 @@
 <script setup>
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
+import { useGameStore } from '../stores/game.js'
 
-const router     = useRouter()
-const hasSave    = computed(() => !!localStorage.getItem('player_id'))
+const router  = useRouter()
+const store   = useGameStore()
+const hasSave = computed(() => !!localStorage.getItem('player_id'))
 
 function continueGame() {
-  if (hasSave.value) router.push('/game')
+  if (hasSave.value) {
+    // 이전 인메모리 상태 초기화 후 로드 (데이터 격리)
+    store.resetGame()
+    router.push('/game')
+  }
 }
 </script>
 

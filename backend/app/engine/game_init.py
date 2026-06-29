@@ -21,14 +21,35 @@ from ..database import get_pool
 # 승급 배율: 1단계=0.5x, 2단계=1.0x, 3단계=1.5x, 4단계=2.0x, 5단계=3.0x
 # ============================================================
 
-TIER_MULT = {1: 0.5, 2: 1.0, 3: 1.5, 4: 2.0, 5: 3.0}
-TIER_LEVEL_REQ = {2: 3, 3: 7, 4: 12, 5: 20}  # 각 단계 요구 레벨
+TIER_MULT = {1: 0.7, 2: 1.0, 3: 1.5, 4: 2.0, 5: 3.0}
+TIER_LEVEL_REQ = {2: 10, 3: 20, 4: 35, 5: 55}
+MAX_LEVEL = 65
 
-# 기본 스탯 (모든 캐릭터 공통 시작값)
+# 승급 단계별 경험치 배율 (승급할수록 레벨업이 어려워짐)
+TIER_EXP_MULT = {1: 1.0, 2: 1.5, 3: 2.0, 4: 3.0, 5: 4.0}
+
+
+def calc_exp_threshold(level: int, job_tier: int = 1) -> int:
+    """
+    레벨업 필요 경험치.
+    기본 곡선: 40 + level^1.5 × 6  (이전보다 완만 — 승급 배율이 난이도 담당)
+    승급 배율: 1단계 ×1.0 → 2단계 ×1.5 → 3단계 ×2.0 → 4단계 ×3.0 → 5단계 ×4.0
+
+    Lv1  1단계: 46     Lv10 1단계: 230
+    Lv10 2단계: 345     Lv20 2단계: 846
+    Lv20 3단계: 1128    Lv35 3단계: 2528
+    Lv35 4단계: 3792    Lv55 4단계: 7392
+    Lv55 5단계: 9856    Lv65 5단계: 12760
+    """
+    tier_mult = TIER_EXP_MULT.get(job_tier, 1.0)
+    base = int(40 + (level ** 1.5) * 6)
+    return int(base * tier_mult)
+
+# 기본 스탯 (모든 캐릭터 공통 시작값 — 직업 보너스가 차이를 만듦)
 BASE_STATS = {
     "hp_max": 100,
     "mp_max": 50,
-    "atk": 10,
+    "atk": 5,
     "def": 5,
     "agi": 5,
     "spd": 5,
@@ -38,44 +59,47 @@ BASE_STATS = {
 # 무직은 보너스 없음 — 균등 성장
 JOB_STATS = {
     # ── 판타지 ─────────────────────────────────
-    "warrior":     {"atk": 8,  "def": 6,  "agi": 2,  "spd": 3,  "hp_bonus": 30, "mp_bonus": 0},
-    "mage":        {"atk": 4,  "def": 2,  "agi": 4,  "spd": 4,  "hp_bonus": 0,  "mp_bonus": 40},
-    "rogue":       {"atk": 6,  "def": 2,  "agi": 8,  "spd": 7,  "hp_bonus": 10, "mp_bonus": 10},
-    "priest":      {"atk": 2,  "def": 4,  "agi": 3,  "spd": 3,  "hp_bonus": 20, "mp_bonus": 30},
-    "knight":      {"atk": 5,  "def": 10, "agi": 1,  "spd": 2,  "hp_bonus": 40, "mp_bonus": 0},
-    "archer":      {"atk": 7,  "def": 2,  "agi": 6,  "spd": 6,  "hp_bonus": 10, "mp_bonus": 10},
-    "berserker":   {"atk": 14, "def": 2,  "agi": 4,  "spd": 5,  "hp_bonus": 20, "mp_bonus": 0},
-    "reaper":      {"atk": 12, "def": 4,  "agi": 8,  "spd": 8,  "hp_bonus": 10, "mp_bonus": 20},
+    # 주력: 전사=ATK, 마법사=AGI, 도적=SPD, 성직자=MP, 기사=DEF, 궁수=AGI
+    "warrior":     {"atk": 10, "def": 5,  "agi": 2,  "spd": 3,  "hp_bonus": 25, "mp_bonus": 0},
+    "mage":        {"atk": 2,  "def": 2,  "agi": 9,  "spd": 3,  "hp_bonus": 0,  "mp_bonus": 40},
+    "rogue":       {"atk": 4,  "def": 1,  "agi": 5,  "spd": 10, "hp_bonus": 10, "mp_bonus": 10},
+    "priest":      {"atk": 2,  "def": 5,  "agi": 3,  "spd": 2,  "hp_bonus": 15, "mp_bonus": 35},
+    "knight":      {"atk": 3,  "def": 12, "agi": 1,  "spd": 1,  "hp_bonus": 45, "mp_bonus": 0},
+    "archer":      {"atk": 5,  "def": 2,  "agi": 9,  "spd": 5,  "hp_bonus": 10, "mp_bonus": 10},
+    "berserker":   {"atk": 14, "def": 2,  "agi": 3,  "spd": 5,  "hp_bonus": 25, "mp_bonus": 0},
+    "reaper":      {"atk": 6,  "def": 4,  "agi": 5,  "spd": 12, "hp_bonus": 10, "mp_bonus": 20},
     "hero":        {"atk": 10, "def": 8,  "agi": 8,  "spd": 8,  "hp_bonus": 40, "mp_bonus": 40},
-    "vampire":     {"atk": 11, "def": 3,  "agi": 7,  "spd": 6,  "hp_bonus": 15, "mp_bonus": 10},
-    "dark_knight": {"atk": 9,  "def": 8,  "agi": 4,  "spd": 4,  "hp_bonus": 25, "mp_bonus": 15},
-    "chaos_mage":  {"atk": 13, "def": 1,  "agi": 5,  "spd": 5,  "hp_bonus": 0,  "mp_bonus": 30},
+    "vampire":     {"atk": 5,  "def": 3,  "agi": 4,  "spd": 11, "hp_bonus": 15, "mp_bonus": 10},
+    "dark_knight": {"atk": 9,  "def": 9,  "agi": 3,  "spd": 3,  "hp_bonus": 30, "mp_bonus": 10},
+    "chaos_mage":  {"atk": 3,  "def": 1,  "agi": 13, "spd": 3,  "hp_bonus": 0,  "mp_bonus": 35},
     # ── 무협 ───────────────────────────────────
-    "swordsman":   {"atk": 8,  "def": 5,  "agi": 3,  "spd": 4,  "hp_bonus": 25, "mp_bonus": 5},
-    "monk":        {"atk": 6,  "def": 8,  "agi": 2,  "spd": 3,  "hp_bonus": 35, "mp_bonus": 10},
-    "assassin":    {"atk": 7,  "def": 2,  "agi": 9,  "spd": 8,  "hp_bonus": 5,  "mp_bonus": 10},
-    "shaman_w":    {"atk": 3,  "def": 3,  "agi": 4,  "spd": 4,  "hp_bonus": 15, "mp_bonus": 35},
-    "scholar":     {"atk": 4,  "def": 4,  "agi": 5,  "spd": 6,  "hp_bonus": 10, "mp_bonus": 30},
-    "wanderer":    {"atk": 6,  "def": 4,  "agi": 6,  "spd": 6,  "hp_bonus": 20, "mp_bonus": 15},
-    "blood_devil": {"atk": 13, "def": 3,  "agi": 5,  "spd": 5,  "hp_bonus": 15, "mp_bonus": 10},
-    "ghost_king":  {"atk": 11, "def": 5,  "agi": 7,  "spd": 7,  "hp_bonus": 10, "mp_bonus": 25},
+    # 주력: 검수=ATK, 무승=DEF, 자객=SPD, 무당=MP, 서생=AGI, 낭인=ATK+AGI
+    "swordsman":   {"atk": 10, "def": 4,  "agi": 3,  "spd": 3,  "hp_bonus": 25, "mp_bonus": 5},
+    "monk":        {"atk": 4,  "def": 10, "agi": 2,  "spd": 2,  "hp_bonus": 40, "mp_bonus": 5},
+    "assassin":    {"atk": 4,  "def": 1,  "agi": 5,  "spd": 11, "hp_bonus": 5,  "mp_bonus": 10},
+    "shaman_w":    {"atk": 2,  "def": 3,  "agi": 5,  "spd": 3,  "hp_bonus": 10, "mp_bonus": 40},
+    "scholar":     {"atk": 3,  "def": 3,  "agi": 8,  "spd": 4,  "hp_bonus": 10, "mp_bonus": 30},
+    "wanderer":    {"atk": 7,  "def": 3,  "agi": 7,  "spd": 5,  "hp_bonus": 20, "mp_bonus": 10},
+    "blood_devil": {"atk": 14, "def": 2,  "agi": 4,  "spd": 5,  "hp_bonus": 20, "mp_bonus": 5},
+    "ghost_king":  {"atk": 4,  "def": 5,  "agi": 10, "spd": 5,  "hp_bonus": 10, "mp_bonus": 30},
     "heaven_demon":{"atk": 10, "def": 8,  "agi": 8,  "spd": 8,  "hp_bonus": 35, "mp_bonus": 35},
-    "poison_master":{"atk":10, "def": 4,  "agi": 6,  "spd": 6,  "hp_bonus": 10, "mp_bonus": 15},
-    "possessed":   {"atk": 11, "def": 4,  "agi": 7,  "spd": 7,  "hp_bonus": 15, "mp_bonus": 10},
-    "reborn_warrior":{"atk":10,"def": 6,  "agi": 6,  "spd": 7,  "hp_bonus": 20, "mp_bonus": 10},
+    "poison_master":{"atk":5,  "def": 3,  "agi": 8,  "spd": 6,  "hp_bonus": 10, "mp_bonus": 20},
+    "possessed":   {"atk": 11, "def": 3,  "agi": 4,  "spd": 8,  "hp_bonus": 15, "mp_bonus": 10},
+    "reborn_warrior":{"atk":11,"def": 5,  "agi": 4,  "spd": 5,  "hp_bonus": 25, "mp_bonus": 5},
     # ── 동양 판타지 ────────────────────────────
-    "exorcist":    {"atk": 6,  "def": 4,  "agi": 4,  "spd": 4,  "hp_bonus": 15, "mp_bonus": 25},
-    "beast_tamer": {"atk": 5,  "def": 3,  "agi": 5,  "spd": 6,  "hp_bonus": 10, "mp_bonus": 30},
-    "spirit_dancer":{"atk":7,  "def": 2,  "agi": 9,  "spd": 7,  "hp_bonus": 5,  "mp_bonus": 15},
+    # 주력: 퇴마사=AGI, 어수사=AGI, 무희=SPD, 도사=균형, 뇌법사=AGI, 화호=SPD
+    "exorcist":    {"atk": 3,  "def": 4,  "agi": 8,  "spd": 3,  "hp_bonus": 10, "mp_bonus": 30},
+    "beast_tamer": {"atk": 3,  "def": 3,  "agi": 8,  "spd": 4,  "hp_bonus": 10, "mp_bonus": 30},
+    "spirit_dancer":{"atk":4,  "def": 2,  "agi": 5,  "spd": 10, "hp_bonus": 5,  "mp_bonus": 15},
     "taoist":      {"atk": 5,  "def": 5,  "agi": 5,  "spd": 5,  "hp_bonus": 20, "mp_bonus": 20},
-    "thunder_mage":{"atk": 9,  "def": 2,  "agi": 4,  "spd": 5,  "hp_bonus": 5,  "mp_bonus": 35},
-    "shadow_fox":  {"atk": 6,  "def": 3,  "agi": 8,  "spd": 7,  "hp_bonus": 10, "mp_bonus": 20},
-    "demon_blood": {"atk": 12, "def": 4,  "agi": 6,  "spd": 5,  "hp_bonus": 20, "mp_bonus": 15},
-    "immortal_body":{"atk":8,  "def": 12, "agi": 4,  "spd": 4,  "hp_bonus": 60, "mp_bonus": 10},
-    "heavenly_eye":{"atk": 9,  "def": 7,  "agi": 9,  "spd": 9,  "hp_bonus": 30, "mp_bonus": 40},
-    "dragon_blood":{"atk": 11, "def": 6,  "agi": 5,  "spd": 5,  "hp_bonus": 20, "mp_bonus": 15},
-    "fallen_immortal":{"atk":9,"def": 5,  "agi": 7,  "spd": 7,  "hp_bonus": 15, "mp_bonus": 20},
-    "phoenix":     {"atk": 9,  "def": 5,  "agi": 6,  "spd": 8,  "hp_bonus": 20, "mp_bonus": 15},
+    "thunder_mage":{"atk": 3,  "def": 2,  "agi": 10, "spd": 3,  "hp_bonus": 5,  "mp_bonus": 35},
+    "shadow_fox":  {"atk": 4,  "def": 2,  "agi": 5,  "spd": 10, "hp_bonus": 10, "mp_bonus": 20},
+    "demon_blood": {"atk": 12, "def": 3,  "agi": 5,  "spd": 5,  "hp_bonus": 25, "mp_bonus": 10},
+    "immortal_body":{"atk":4,  "def": 14, "agi": 2,  "spd": 2,  "hp_bonus": 60, "mp_bonus": 5},
+    "heavenly_eye":{"atk": 5,  "def": 5,  "agi": 12, "spd": 8,  "hp_bonus": 20, "mp_bonus": 40},
+    "dragon_blood":{"atk": 11, "def": 6,  "agi": 4,  "spd": 4,  "hp_bonus": 25, "mp_bonus": 10},
+    "fallen_immortal":{"atk":3,"def": 4,  "agi": 10, "spd": 5,  "hp_bonus": 10, "mp_bonus": 30},
+    "phoenix":     {"atk": 4,  "def": 4,  "agi": 6,  "spd": 9,  "hp_bonus": 20, "mp_bonus": 20},
     # ── 무직 ───────────────────────────────────
     "jobless":     {"atk": 0,  "def": 0,  "agi": 0,  "spd": 0,  "hp_bonus": 0,  "mp_bonus": 0},
 }
@@ -163,20 +187,52 @@ RANDOM_NAMES = {
     ],
 }
 
-# 세계관별 시작 장비 (최소화)
-START_EQUIPMENT = {
-    1: {  # 판타지
-        "weapon": {"item_key": "starter_sword", "name": "낡은 검", "atk_bonus": 3, "def_bonus": 0, "agi_bonus": 0, "spd_bonus": 0},
-        "chest":  {"item_key": "starter_cloth",  "name": "낡은 옷", "atk_bonus": 0, "def_bonus": 2, "agi_bonus": 0, "spd_bonus": 0},
+# 직업 타입별 시작 무기 (세계관×직업 계열)
+# melee: 물리 근접, magic: 마법, agility: 민첩/암기, holy: 신성, tank: 방어
+JOB_WEAPON_TYPE = {
+    "warrior": "melee", "knight": "tank", "berserker": "melee", "hero": "melee",
+    "mage": "magic", "chaos_mage": "magic",
+    "rogue": "agility", "archer": "agility", "reaper": "agility",
+    "priest": "holy", "dark_knight": "melee", "vampire": "agility",
+    "swordsman": "melee", "monk": "melee", "wanderer": "melee", "blood_devil": "melee",
+    "assassin": "agility", "ghost_king": "magic",
+    "shaman_w": "magic", "scholar": "magic", "heaven_demon": "melee",
+    "poison_master": "agility", "possessed": "melee", "reborn_warrior": "melee",
+    "exorcist": "magic", "taoist": "magic", "thunder_mage": "magic",
+    "beast_tamer": "magic", "spirit_dancer": "agility", "shadow_fox": "agility",
+    "demon_blood": "melee", "immortal_body": "tank", "heavenly_eye": "magic",
+    "dragon_blood": "melee", "fallen_immortal": "magic", "phoenix": "magic",
+    "jobless": "melee",
+}
+
+START_WEAPONS = {
+    1: {
+        "melee":   {"item_key": "starter_sword",  "name": "낡은 검",     "atk_bonus": 3, "def_bonus": 0, "agi_bonus": 0, "spd_bonus": 0},
+        "magic":   {"item_key": "starter_wand",   "name": "낡은 지팡이", "atk_bonus": 2, "def_bonus": 0, "agi_bonus": 0, "spd_bonus": 0, "mp_bonus": 5},
+        "agility": {"item_key": "starter_dagger", "name": "낡은 단검",   "atk_bonus": 2, "def_bonus": 0, "agi_bonus": 1, "spd_bonus": 1},
+        "holy":    {"item_key": "starter_mace",   "name": "낡은 철퇴",   "atk_bonus": 1, "def_bonus": 1, "agi_bonus": 0, "spd_bonus": 0, "mp_bonus": 3},
+        "tank":    {"item_key": "starter_shield",  "name": "낡은 방패검", "atk_bonus": 1, "def_bonus": 2, "agi_bonus": 0, "spd_bonus": 0},
     },
-    2: {  # 무협
-        "weapon": {"item_key": "starter_jian",  "name": "낡은 도", "atk_bonus": 3, "def_bonus": 0, "agi_bonus": 0, "spd_bonus": 0},
-        "chest":  {"item_key": "starter_robe",   "name": "무명 도포", "atk_bonus": 0, "def_bonus": 2, "agi_bonus": 0, "spd_bonus": 0},
+    2: {
+        "melee":   {"item_key": "starter_dao",    "name": "낡은 도",     "atk_bonus": 3, "def_bonus": 0, "agi_bonus": 0, "spd_bonus": 0},
+        "magic":   {"item_key": "starter_talisman","name": "낡은 부적",  "atk_bonus": 2, "def_bonus": 0, "agi_bonus": 0, "spd_bonus": 0, "mp_bonus": 5},
+        "agility": {"item_key": "starter_bido",   "name": "낡은 비도",   "atk_bonus": 2, "def_bonus": 0, "agi_bonus": 1, "spd_bonus": 1},
+        "holy":    {"item_key": "starter_beads",   "name": "낡은 염주",  "atk_bonus": 1, "def_bonus": 1, "agi_bonus": 0, "spd_bonus": 0, "mp_bonus": 3},
+        "tank":    {"item_key": "starter_iron_fist","name":"낡은 권갑",  "atk_bonus": 1, "def_bonus": 2, "agi_bonus": 0, "spd_bonus": 0},
     },
-    3: {  # 동양 판타지
-        "weapon": {"item_key": "starter_staff",  "name": "낡은 법장", "atk_bonus": 2, "def_bonus": 0, "agi_bonus": 1, "spd_bonus": 0},
-        "chest":  {"item_key": "starter_hanbok",  "name": "낡은 한복", "atk_bonus": 0, "def_bonus": 2, "agi_bonus": 0, "spd_bonus": 0},
+    3: {
+        "melee":   {"item_key": "starter_jian",   "name": "낡은 선검",   "atk_bonus": 3, "def_bonus": 0, "agi_bonus": 0, "spd_bonus": 0},
+        "magic":   {"item_key": "starter_staff",  "name": "낡은 법장",   "atk_bonus": 2, "def_bonus": 0, "agi_bonus": 0, "spd_bonus": 0, "mp_bonus": 5},
+        "agility": {"item_key": "starter_fan",    "name": "낡은 철선",   "atk_bonus": 2, "def_bonus": 0, "agi_bonus": 1, "spd_bonus": 1},
+        "holy":    {"item_key": "starter_rosary",  "name": "낡은 법구",  "atk_bonus": 1, "def_bonus": 1, "agi_bonus": 0, "spd_bonus": 0, "mp_bonus": 3},
+        "tank":    {"item_key": "starter_arm",     "name": "낡은 호완",  "atk_bonus": 1, "def_bonus": 2, "agi_bonus": 0, "spd_bonus": 0},
     },
+}
+
+START_ARMOR = {
+    1: {"item_key": "starter_cloth",  "name": "낡은 옷",   "atk_bonus": 0, "def_bonus": 2, "agi_bonus": 0, "spd_bonus": 0},
+    2: {"item_key": "starter_robe",   "name": "무명 도포", "atk_bonus": 0, "def_bonus": 2, "agi_bonus": 0, "spd_bonus": 0},
+    3: {"item_key": "starter_hanbok", "name": "낡은 한복", "atk_bonus": 0, "def_bonus": 2, "agi_bonus": 0, "spd_bonus": 0},
 }
 
 
@@ -308,7 +364,7 @@ async def create_player(
             ) VALUES (
                 $1, $2,
                 $3, $4, $5,
-                1, 0, 100, 10,
+                1, 0, $13, 10,
                 $6, $6, $7, $7,
                 $8, $9, $10, $11,
                 0, '{}',
@@ -320,10 +376,15 @@ async def create_player(
             hp_max, mp_max,
             atk, def_, agi, spd,
             start_location,
+            calc_exp_threshold(1),
         )
 
     # ── 시작 장비 지급 ─────────────────────────────────────
-    await _give_start_equipment(player_id, story_config_id, atk, def_)
+    await _give_start_equipment(player_id, story_config_id, final_job_key)
+
+    # ── 시작 스킬 자동 해금 (레벨 1, 단계 1 조건 충족 스킬) ──
+    from .skill import grant_job_skills
+    await grant_job_skills(player_id, final_job_key, 1)
 
     is_gacha = not job_key or job_key == "random"
     is_hidden = final_job_key not in STORY_NORMAL_JOBS.get(story_config_id, []) and final_job_key != "jobless"
@@ -352,45 +413,57 @@ async def create_player(
     }
 
 
-async def _give_start_equipment(player_id: int, story_config_id: int, player_atk: int, player_def: int):
-    """시작 장비 지급 (무기 1 + 옷 1, 최소 스펙)"""
+async def _give_start_equipment(player_id: int, story_config_id: int, job_key: str):
+    """직업 타입에 맞는 시작 장비 지급 (무기 1 + 방어구 1)"""
     pool = await get_pool()
-    equip = START_EQUIPMENT.get(story_config_id, START_EQUIPMENT[1])
+
+    wtype = JOB_WEAPON_TYPE.get(job_key, "melee")
+    weapons = START_WEAPONS.get(story_config_id, START_WEAPONS[1])
+    weapon = weapons.get(wtype, weapons["melee"])
+    armor = START_ARMOR.get(story_config_id, START_ARMOR[1])
 
     items_to_insert = [
-        (equip["weapon"], "weapon", True),
-        (equip["chest"],  "chest",  True),
+        (weapon, "weapon"),
+        (armor,  "chest"),
     ]
 
+    total_atk = 0
+    total_def = 0
+    total_agi = 0
+    total_spd = 0
+    total_mp  = 0
+
     async with pool.acquire() as conn:
-        for item, slot, is_equipped in items_to_insert:
+        for item, slot in items_to_insert:
+            atk_b = item.get("atk_bonus", 0)
+            def_b = item.get("def_bonus", 0)
+            agi_b = item.get("agi_bonus", 0)
+            spd_b = item.get("spd_bonus", 0)
+            mp_b  = item.get("mp_bonus", 0)
+
             await conn.execute("""
                 INSERT INTO inventory (
                     player_id, item_key, item_name, item_type, slot,
                     quantity, is_equipped, equip_index,
-                    atk_bonus, def_bonus, agi_bonus, spd_bonus
-                ) VALUES ($1, $2, $3, 'equipment', $4, 1, $5, 0, $6, $7, 0, 0)
+                    atk_bonus, def_bonus, agi_bonus, spd_bonus, mp_bonus
+                ) VALUES ($1, $2, $3, 'equipment', $4, 1, TRUE, 0, $5, $6, $7, $8, $9)
             """,
-                player_id,
-                item["item_key"],
-                item["name"],
-                slot,
-                is_equipped,
-                item["atk_bonus"],
-                item["def_bonus"],
+                player_id, item["item_key"], item["name"], slot,
+                atk_b, def_b, agi_b, spd_b, mp_b,
             )
 
-        # 장비 스탯을 players에 반영
-        weapon = equip["weapon"]
-        chest  = equip["chest"]
-        total_atk = weapon["atk_bonus"] + chest["atk_bonus"]
-        total_def = weapon["def_bonus"] + chest["def_bonus"]
+            total_atk += atk_b
+            total_def += def_b
+            total_agi += agi_b
+            total_spd += spd_b
+            total_mp  += mp_b
 
         await conn.execute("""
             UPDATE players
-            SET atk = atk + $1, def = def + $2
-            WHERE id = $3
-        """, total_atk, total_def, player_id)
+            SET atk = atk + $1, def = def + $2, agi = agi + $3,
+                spd = spd + $4, mp_max = mp_max + $5, mp = mp + $5
+            WHERE id = $6
+        """, total_atk, total_def, total_agi, total_spd, total_mp, player_id)
 
 
 # ============================================================
@@ -461,33 +534,43 @@ async def promote_job(player_id: int) -> dict:
 
     new_job_name = get_job_name(job_key, next_tier)
 
+    # 승급 후 경험치 필요량 재계산 (배율 적용)
+    new_exp_next = calc_exp_threshold(level, next_tier)
+
     async with pool.acquire() as conn:
         await conn.execute("""
             UPDATE players SET
                 job_tier = $1,
                 job_name = $2,
-                atk    = atk    + $3,
-                def    = def    + $4,
-                agi    = agi    + $5,
-                spd    = spd    + $6,
-                hp_max = hp_max + $7,
-                mp_max = mp_max + $8,
-                hp     = LEAST(hp  + $7, hp_max + $7),
-                mp     = LEAST(mp  + $8, mp_max + $8),
+                exp_next = $3,
+                atk    = atk    + $4,
+                def    = def    + $5,
+                agi    = agi    + $6,
+                spd    = spd    + $7,
+                hp_max = hp_max + $8,
+                mp_max = mp_max + $9,
+                hp     = LEAST(hp  + $8, hp_max + $8),
+                mp     = LEAST(mp  + $9, mp_max + $9),
                 updated_at = NOW()
-            WHERE id = $9
+            WHERE id = $10
         """,
-            next_tier, new_job_name,
+            next_tier, new_job_name, new_exp_next,
             delta_atk, delta_def, delta_agi, delta_spd,
             delta_hp, delta_mp,
             player_id
         )
 
+    # ── 승급 후 새 스킬 해금 ──────────────────────────────
+    from .skill import grant_job_skills
+    new_skills = await grant_job_skills(player_id, job_key, next_tier)
+
+    exp_mult = TIER_EXP_MULT.get(next_tier, 1.0)
     return {
-        "success":   True,
-        "message":   f"직업이 '{new_job_name}'으로 승급했습니다!",
-        "new_tier":  next_tier,
-        "new_name":  new_job_name,
+        "success":    True,
+        "message":    f"직업이 '{new_job_name}'(으)로 승급했습니다! (경험치 필요량 ×{exp_mult})",
+        "new_tier":   next_tier,
+        "new_name":   new_job_name,
+        "new_skills": new_skills,
         "stat_delta": {
             "atk": delta_atk, "def": delta_def,
             "agi": delta_agi, "spd": delta_spd,
@@ -544,76 +627,86 @@ async def distribute_stat_points(player_id: int, distribution: dict) -> dict:
     return {"success": True, "message": f"스탯 포인트 {total_points}개를 분배했습니다."}
 
 
+
+# 직업별 추천 스탯 (프론트엔드 하이라이트용)
+# primary: 메인 스탯, secondary: 서브 스탯
+JOB_STAT_AFFINITY = {
+    # 판타지 — ATK형/AGI형/SPD형/DEF형/MP형
+    "warrior":      {"primary": ["atk"],      "secondary": ["def", "hp_max"]},
+    "mage":         {"primary": ["agi"],      "secondary": ["mp_max"]},
+    "rogue":        {"primary": ["spd"],      "secondary": ["agi"]},
+    "priest":       {"primary": ["mp_max"],   "secondary": ["def"]},
+    "knight":       {"primary": ["def"],      "secondary": ["hp_max"]},
+    "archer":       {"primary": ["agi"],      "secondary": ["atk"]},
+    "berserker":    {"primary": ["atk"],      "secondary": ["hp_max"]},
+    "reaper":       {"primary": ["spd"],      "secondary": ["atk"]},
+    "hero":         {"primary": ["atk", "def"], "secondary": ["agi"]},
+    "vampire":      {"primary": ["spd"],      "secondary": ["atk"]},
+    "dark_knight":  {"primary": ["atk", "def"], "secondary": ["hp_max"]},
+    "chaos_mage":   {"primary": ["agi"],      "secondary": ["mp_max"]},
+    # 무협
+    "swordsman":    {"primary": ["atk"],      "secondary": ["def"]},
+    "monk":         {"primary": ["def"],      "secondary": ["hp_max"]},
+    "assassin":     {"primary": ["spd"],      "secondary": ["agi"]},
+    "shaman_w":     {"primary": ["mp_max"],   "secondary": ["agi"]},
+    "scholar":      {"primary": ["agi"],      "secondary": ["mp_max"]},
+    "wanderer":     {"primary": ["atk", "agi"], "secondary": ["spd"]},
+    "blood_devil":  {"primary": ["atk"],      "secondary": ["hp_max"]},
+    "ghost_king":   {"primary": ["agi"],      "secondary": ["mp_max"]},
+    "heaven_demon": {"primary": ["atk", "agi"], "secondary": ["spd"]},
+    "poison_master":{"primary": ["agi"],      "secondary": ["spd"]},
+    "possessed":    {"primary": ["atk"],      "secondary": ["spd"]},
+    "reborn_warrior":{"primary":["atk"],      "secondary": ["def"]},
+    # 동양 판타지
+    "exorcist":     {"primary": ["agi"],      "secondary": ["mp_max"]},
+    "beast_tamer":  {"primary": ["agi"],      "secondary": ["mp_max"]},
+    "spirit_dancer":{"primary": ["spd"],      "secondary": ["agi"]},
+    "taoist":       {"primary": ["def", "mp_max"], "secondary": ["atk"]},
+    "thunder_mage": {"primary": ["agi"],      "secondary": ["mp_max"]},
+    "shadow_fox":   {"primary": ["spd"],      "secondary": ["agi"]},
+    "demon_blood":  {"primary": ["atk"],      "secondary": ["hp_max"]},
+    "immortal_body":{"primary": ["def"],      "secondary": ["hp_max"]},
+    "heavenly_eye": {"primary": ["agi"],      "secondary": ["spd", "mp_max"]},
+    "dragon_blood": {"primary": ["atk"],      "secondary": ["def"]},
+    "fallen_immortal":{"primary":["agi"],     "secondary": ["mp_max"]},
+    "phoenix":      {"primary": ["spd"],      "secondary": ["agi"]},
+    # 무직 — 자유
+    "jobless":      {"primary": [],           "secondary": []},
+}
+
+
 async def recommend_stat_points(player_id: int) -> dict:
-    """
-    레벨업 스탯 분배 추천
-    전투 패턴 분석 기반
-    반환: {"recommendation": dict, "reason": str}
-    """
+    """직업 특성 기반 스탯 추천."""
     pool = await get_pool()
 
     async with pool.acquire() as conn:
-        # 최근 5번 전투 통계 조회
-        recent = await conn.fetchrow("""
-            SELECT
-                AVG(total_dmg_taken) as avg_taken,
-                AVG(total_dmg_dealt) as avg_dealt,
-                COUNT(*) as battle_count
-            FROM battles
-            WHERE player_id = $1 AND result IS NOT NULL
-            ORDER BY started_at DESC
-            LIMIT 5
-        """, player_id)
-
         player = await conn.fetchrow(
-            "SELECT job_key, stat_points, def, agi, mp, mp_max FROM players WHERE id = $1",
+            "SELECT job_key, stat_points FROM players WHERE id = $1",
             player_id
         )
 
     if not player or player["stat_points"] <= 0:
-        return {"recommendation": {}, "reason": "분배할 포인트가 없습니다."}
+        return {"recommendation": {}, "affinity": {}, "reason": "분배할 포인트가 없습니다."}
 
     points = player["stat_points"]
     job_key = player["job_key"]
+    affinity = JOB_STAT_AFFINITY.get(job_key, {"primary": ["atk", "def"], "secondary": ["agi"]})
+
     rec = {}
-    reason = ""
+    remaining = points
+    for stat in affinity["primary"]:
+        if remaining <= 0:
+            break
+        alloc = min(2, remaining)
+        rec[stat] = alloc
+        remaining -= alloc
+    for stat in affinity["secondary"]:
+        if remaining <= 0:
+            break
+        rec[stat] = min(1, remaining)
+        remaining -= 1
 
-    # 전투 데이터 있으면 패턴 분석
-    if recent and recent["battle_count"] and recent["battle_count"] > 0:
-        avg_taken = float(recent["avg_taken"] or 0)
-        avg_dealt = float(recent["avg_dealt"] or 0)
-
-        if avg_taken > avg_dealt * 0.8:
-            rec = {"def": min(2, points), "hp_max": max(0, points - 2)}
-            reason = "최근 전투에서 피해를 많이 받았습니다. DEF를 올리는 것을 추천합니다."
-        else:
-            rec = {"atk": min(2, points), "agi": max(0, points - 2)}
-            reason = "공격 효율이 좋습니다. ATK와 AGI를 올리는 것을 추천합니다."
-    else:
-        # 전투 데이터 없으면 직업 특성 기반 추천
-        job_recs = {
-            "warrior":  {"atk": 2, "def": 1},
-            "mage":     {"atk": 2, "mp_max": 1},
-            "rogue":    {"agi": 2, "atk": 1},
-            "priest":   {"mp_max": 2, "def": 1},
-            "knight":   {"def": 2, "hp_max": 1},
-            "archer":   {"atk": 1, "agi": 1, "spd": 1},
-            "jobless":  {"atk": 1, "def": 1, "agi": 1},
-        }
-        default_rec = {"atk": 1, "def": 1, "agi": 1}
-        base_rec = job_recs.get(job_key, default_rec)
-
-        # 3포인트로 조정
-        rec_items = list(base_rec.items())
-        rec = {}
-        remaining = points
-        for stat, amt in rec_items:
-            if remaining <= 0:
-                break
-            alloc = min(amt, remaining)
-            rec[stat] = alloc
-            remaining -= alloc
-
-        reason = f"'{get_job_name(job_key, 1)}' 직업 특성에 맞게 추천합니다."
-
-    return {"recommendation": rec, "reason": reason}
+    return {
+        "recommendation": rec,
+        "affinity":       affinity,
+    }

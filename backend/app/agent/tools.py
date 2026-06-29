@@ -30,6 +30,11 @@ from typing import Any
 from ..database import get_pool
 from ..engine.battle import start_battle, run_turn
 from ..engine.game_init import promote_job
+from ..engine.skill import (
+    get_player_skills as _skill_get_all,
+    use_active_skill as _skill_use,
+    upgrade_skill as _skill_upgrade,
+)
 from ..memory.rag import search_memory as rag_search, save_memory as rag_save
 
 
@@ -165,7 +170,7 @@ TOOLS = [
                 "content":     {"type": "string",  "description": "저장할 이벤트 텍스트"},
                 "memory_type": {
                     "type": "string",
-                    "enum": ["event", "npc_talk", "quest"],
+                    "enum": ["event", "npc_talk", "quest", "session"],
                     "description": "기억 종류"
                 }
             },
@@ -239,6 +244,42 @@ TOOLS = [
         }
     },
     {
+        "name": "get_skills",
+        "description": "플레이어가 보유한 스킬 목록을 조회한다. 전투 전 액티브 스킬 확인, 스킬 강화 전 현황 파악에 사용.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "player_id": {"type": "integer", "description": "플레이어 ID"}
+            },
+            "required": ["player_id"]
+        }
+    },
+    {
+        "name": "use_skill",
+        "description": "전투 중 액티브 스킬을 발동한다. 스킬 보유 여부와 MP 확인 후 호출. 전투 중에만 사용 가능.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "player_id": {"type": "integer", "description": "플레이어 ID"},
+                "skill_key": {"type": "string",  "description": "스킬 키 (예: warrior_rage, mage_burst)"}
+            },
+            "required": ["player_id", "skill_key"]
+        }
+    },
+    {
+        "name": "upgrade_skill",
+        "description": "상점 또는 NPC를 통해 스킬 레벨을 올린다. 상점 구매 시 골드 소모, NPC는 특별 조건. Lv1→2: 600G, Lv2→3: 2500G.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "player_id": {"type": "integer", "description": "플레이어 ID"},
+                "skill_key": {"type": "string",  "description": "강화할 스킬 키"},
+                "cost_type": {"type": "string",  "enum": ["gold", "npc"], "description": "강화 방법: gold=골드 소모, npc=NPC 특별 조건"}
+            },
+            "required": ["player_id", "skill_key", "cost_type"]
+        }
+    },
+    {
         "name": "adjust_difficulty",
         "description": "플레이어가 위험한 선택, 어려운 결정, 용감한 행동을 했을 때 난이도를 올린다. 안전한 선택이나 회피 행동 시에는 호출하지 않는다. 난이도가 올라가면 이후 몬스터가 더 강해지고 보상도 더 좋아진다.",
         "input_schema": {
@@ -276,6 +317,9 @@ async def execute_tool(tool_name: str, tool_input: dict) -> Any:
         "event_job_transfer":  _event_job_transfer,
         "create_quest":        _create_quest,
         "update_quest":        _update_quest,
+        "get_skills":          _get_skills,
+        "use_skill":           _use_skill,
+        "upgrade_skill":       _upgrade_skill,
         "adjust_difficulty":   _adjust_difficulty,
     }
 
@@ -286,6 +330,9 @@ async def execute_tool(tool_name: str, tool_input: dict) -> Any:
     try:
         return await handler(**tool_input)
     except Exception as e:
+        import traceback
+        print(f"[TOOL ERROR] {tool_name}({tool_input}): {e}")
+        traceback.print_exc()
         return {"error": str(e)}
 
 
@@ -320,6 +367,7 @@ async def _get_player_status(player_id: int) -> dict:
         "player_id":      p["id"],
         "name":           p["name"],
         "story":          p["story_name"],
+        "job_key":        p["job_key"],
         "job_name":       p["job_name"],
         "job_tier":       p["job_tier"],
         "level":          p["level"],
@@ -338,7 +386,7 @@ async def _get_player_status(player_id: int) -> dict:
         "status_effects": p["status_effects"] or {},
         "location":       location_name,
         "in_battle":      p["active_battle_id"] is not None,
-        "difficulty":     round(float(p.get("difficulty") or 1.0), 2),
+        "difficulty":     round(float(p["difficulty"]) if p["difficulty"] else 1.0, 2),
     }
 
 
@@ -385,6 +433,53 @@ async def _get_inventory(player_id: int) -> dict:
 # ============================================================
 
 async def _start_battle(player_id: int, monster_key: str) -> dict:
+    import random as _rand
+    pool = await get_pool()
+
+    async with pool.acquire() as conn:
+        player = await conn.fetchrow(
+            "SELECT story_config_id, current_location, active_battle_id FROM players WHERE id = $1",
+            player_id
+        )
+        if not player:
+            return {"error": "플레이어를 찾을 수 없습니다."}
+
+        # 이미 전투 중이면 현재 전투 상태 반환 (새 전투 시작 안 함)
+        if player["active_battle_id"]:
+            battle = await conn.fetchrow(
+                "SELECT * FROM battles WHERE id = $1 AND is_active = TRUE",
+                player["active_battle_id"]
+            )
+            if battle:
+                return {
+                    "battle_id":      battle["id"],
+                    "monster_name":   battle["monster_name"],
+                    "monster_hp":     battle["monster_hp"],
+                    "monster_hp_max": battle["monster_hp_max"],
+                    "message":        f"이미 {battle['monster_name']}과(와) 전투 중이다!",
+                    "choices": ["공격한다", "아이템을 사용한다", "도주를 시도한다"],
+                }
+
+        monster = await conn.fetchrow(
+            "SELECT monster_key FROM monsters WHERE monster_key = $1 AND story_config_id = $2",
+            monster_key, player["story_config_id"]
+        )
+
+        # 키가 없으면 현재 위치의 몬스터 풀에서 랜덤 선택
+        if not monster:
+            loc = await conn.fetchrow(
+                "SELECT monster_pool FROM locations WHERE location_key = $1 AND story_config_id = $2",
+                player["current_location"], player["story_config_id"]
+            )
+            m_pool = loc["monster_pool"] if loc and loc["monster_pool"] else []
+            if isinstance(m_pool, str):
+                import json as _json
+                m_pool = _json.loads(m_pool) if m_pool else []
+            if m_pool:
+                monster_key = _rand.choice(m_pool)
+            else:
+                return {"error": "이 위치에는 몬스터가 없습니다."}
+
     result = await start_battle(player_id, monster_key)
     return {
         **result,
@@ -440,7 +535,7 @@ async def _battle_action(player_id: int, action: str, item_id: int = None) -> di
     # 전투 중 선택지 (전투 끝나지 않았을 때만)
     if not result.is_battle_over:
         if "stun" in result.new_player_status:
-            output["choices"] = ["(기절 상태 - 행동 불가)", "아이템을 사용한다", "도주를 시도한다"]
+            output["choices"] = ["(행동 불가 - CC 상태)", "아이템을 사용한다", "도주를 시도한다"]
         else:
             output["choices"] = ["공격한다", "아이템을 사용한다", "도주를 시도한다"]
 
@@ -768,20 +863,21 @@ async def _promote_job(player_id: int) -> dict:
 # ============================================================
 
 async def _event_job_transfer(player_id: int, new_job_key: str, npc_key: str) -> dict:
-    """이벤트 직업 전직 처리"""
-    from ..engine.game_init import JOB_STATS, JOB_TIER_NAMES, calc_job_stats
+    """이벤트 직업 전직 처리. 무직에서 전직 시 스탯 리셋 + 포인트 환급."""
+    from ..engine.game_init import (
+        JOB_STATS, JOB_TIER_NAMES, calc_job_stats, BASE_STATS, calc_exp_threshold
+    )
 
     pool = await get_pool()
     async with pool.acquire() as conn:
         player = await conn.fetchrow(
-            "SELECT job_key, job_tier, atk, def, agi, spd, hp_max, mp_max FROM players WHERE id = $1",
+            "SELECT job_key, job_tier, level, atk, def, agi, spd, hp_max, mp_max, stat_points FROM players WHERE id = $1",
             player_id
         )
 
         if not player:
             return {"success": False, "message": "플레이어를 찾을 수 없습니다."}
 
-        # 이벤트 직업인지 확인
         job_def = await conn.fetchrow("""
             SELECT job_type FROM job_definitions WHERE job_key = $1
         """, new_job_key)
@@ -789,38 +885,74 @@ async def _event_job_transfer(player_id: int, new_job_key: str, npc_key: str) ->
         if not job_def or job_def["job_type"] != "event":
             return {"success": False, "message": "이벤트 전직 가능한 직업이 아닙니다."}
 
-        # 기존 직업 스탯 제거 후 새 직업 스탯 적용 (tier=1)
-        old_bonus = calc_job_stats(player["job_key"], player["job_tier"])
         new_bonus = calc_job_stats(new_job_key, 1)
         new_job_name = JOB_TIER_NAMES[new_job_key][1]
+        stat_reset = False
 
-        await conn.execute("""
-            UPDATE players SET
-                job_key  = $1, job_tier = 1, job_name = $2,
-                atk    = GREATEST(1, atk    - $3  + $9),
-                def    = GREATEST(1, def    - $4  + $10),
-                agi    = GREATEST(1, agi    - $5  + $11),
-                spd    = GREATEST(1, spd    - $6  + $12),
-                hp_max = GREATEST(50, hp_max - $7  + $13),
-                mp_max = GREATEST(0,  mp_max - $8  + $14),
-                updated_at = NOW()
-            WHERE id = $15
-        """,
-            new_job_key, new_job_name,
-            old_bonus["atk"],      old_bonus["def"],
-            old_bonus["agi"],      old_bonus["spd"],
-            old_bonus["hp_bonus"], old_bonus["mp_bonus"],
-            new_bonus["atk"],      new_bonus["def"],
-            new_bonus["agi"],      new_bonus["spd"],
-            new_bonus["hp_bonus"], new_bonus["mp_bonus"],
-            player_id,
-        )
+        if player["job_key"] == "jobless":
+            # 무직 → 전직: 스탯을 BASE로 리셋하고 포인트 전부 환급
+            refund_points = (player["level"] - 1) * 4
+            await conn.execute("""
+                UPDATE players SET
+                    job_key = $1, job_tier = 1, job_name = $2,
+                    atk    = $3 + $9,
+                    def    = $4 + $10,
+                    agi    = $5 + $11,
+                    spd    = $6 + $12,
+                    hp_max = $7 + $13,  hp = LEAST(hp, $7 + $13),
+                    mp_max = $8 + $14,  mp = LEAST(mp, $8 + $14),
+                    stat_points = $15,
+                    exp_next = $16,
+                    updated_at = NOW()
+                WHERE id = $17
+            """,
+                new_job_key, new_job_name,
+                BASE_STATS["atk"], BASE_STATS["def"],
+                BASE_STATS["agi"], BASE_STATS["spd"],
+                BASE_STATS["hp_max"], BASE_STATS["mp_max"],
+                new_bonus["atk"], new_bonus["def"],
+                new_bonus["agi"], new_bonus["spd"],
+                new_bonus["hp_bonus"], new_bonus["mp_bonus"],
+                refund_points,
+                calc_exp_threshold(player["level"], 1),
+                player_id,
+            )
+            stat_reset = True
+        else:
+            # 일반 전직: 기존 직업 보너스 제거 → 새 직업 보너스 적용
+            old_bonus = calc_job_stats(player["job_key"], player["job_tier"])
+            await conn.execute("""
+                UPDATE players SET
+                    job_key  = $1, job_tier = 1, job_name = $2,
+                    atk    = GREATEST(1, atk    - $3  + $9),
+                    def    = GREATEST(1, def    - $4  + $10),
+                    agi    = GREATEST(1, agi    - $5  + $11),
+                    spd    = GREATEST(1, spd    - $6  + $12),
+                    hp_max = GREATEST(50, hp_max - $7  + $13),
+                    mp_max = GREATEST(0,  mp_max - $8  + $14),
+                    updated_at = NOW()
+                WHERE id = $15
+            """,
+                new_job_key, new_job_name,
+                old_bonus["atk"],      old_bonus["def"],
+                old_bonus["agi"],      old_bonus["spd"],
+                old_bonus["hp_bonus"], old_bonus["mp_bonus"],
+                new_bonus["atk"],      new_bonus["def"],
+                new_bonus["agi"],      new_bonus["spd"],
+                new_bonus["hp_bonus"], new_bonus["mp_bonus"],
+                player_id,
+            )
+
+    msg = f"'{new_job_name}'(으)로 전직했습니다!"
+    if stat_reset:
+        msg += f" 스탯이 초기화되었습니다. 분배 가능 포인트: {refund_points}"
 
     return {
         "success":      True,
         "new_job_key":  new_job_key,
         "new_job_name": new_job_name,
-        "message":      f"'{new_job_name}'(으)로 전직했습니다!",
+        "stat_reset":   stat_reset,
+        "message":      msg,
         "triggered_by": npc_key,
     }
 
@@ -928,5 +1060,39 @@ async def _adjust_difficulty(player_id: int, delta: float, reason: str = "") -> 
         "player_id":      player_id,
         "delta":          round(delta, 2),
         "new_difficulty": round(float(new_diff), 2),
-        "reason":         reason,
     }
+
+
+# ============================================================
+# 17. get_skills
+# ============================================================
+
+async def _get_skills(player_id: int) -> dict:
+    """플레이어 보유 스킬 목록 조회"""
+    skills = await _skill_get_all(player_id)
+    passive = [s for s in skills if s["skill_type"] == "passive"]
+    active  = [s for s in skills if s["skill_type"] == "active"]
+    return {
+        "passive_skills": passive,
+        "active_skills":  active,
+        "total":          len(skills),
+    }
+
+
+# ============================================================
+# 18. use_skill
+# ============================================================
+
+async def _use_skill(player_id: int, skill_key: str) -> dict:
+    """액티브 스킬 발동 (전투 중 사용)"""
+    return await _skill_use(player_id, skill_key)
+
+
+# ============================================================
+# 19. upgrade_skill
+# ============================================================
+
+async def _upgrade_skill(player_id: int, skill_key: str, cost_type: str = "gold") -> dict:
+    """스킬 레벨업 (상점/NPC)"""
+    return await _skill_upgrade(player_id, skill_key, cost_type)
+    

@@ -42,12 +42,12 @@
 
     <hr class="divider" />
 
-    <!-- 스탯 -->
+    <!-- 스탯 (직업 추천 스탯 하이라이트) -->
     <div class="stats-grid">
-      <div class="stat-item">⚔️ ATK <b>{{ player.atk }}</b></div>
-      <div class="stat-item">🛡️ DEF <b>{{ player.def }}</b></div>
-      <div class="stat-item">🌀 AGI <b>{{ player.agi }}</b></div>
-      <div class="stat-item">💨 SPD <b>{{ player.spd }}</b></div>
+      <div class="stat-item" :class="statClass('atk')">⚔️ ATK <b>{{ player.atk }}</b></div>
+      <div class="stat-item" :class="statClass('def')">🛡️ DEF <b>{{ player.def }}</b></div>
+      <div class="stat-item" :class="statClass('agi')">🌀 AGI <b>{{ player.agi }}</b></div>
+      <div class="stat-item" :class="statClass('spd')">💨 SPD <b>{{ player.spd }}</b></div>
     </div>
 
     <!-- 스탯 포인트 -->
@@ -75,25 +75,85 @@
 
     <!-- 전투 중 표시 -->
     <div class="in-battle" v-if="player.in_battle">⚔️ 전투 중</div>
+
+    <!-- 스킬 목록 -->
+    <div class="skills-section" v-if="skills.passive_skills?.length || skills.active_skills?.length">
+      <hr class="divider" />
+      <div class="skills-title">⚡ 보유 스킬</div>
+      <div
+        v-for="s in skills.passive_skills"
+        :key="s.skill_key"
+        class="skill-item"
+      >
+        <span class="skill-badge passive">패</span>
+        <span class="skill-name">{{ s.name }}</span>
+        <span class="skill-lv">Lv.{{ s.skill_level }}</span>
+      </div>
+      <div
+        v-for="s in skills.active_skills"
+        :key="s.skill_key"
+        class="skill-item"
+      >
+        <span class="skill-badge active">활</span>
+        <span class="skill-name">{{ s.name }}</span>
+        <span class="skill-lv">Lv.{{ s.skill_level }}</span>
+        <span class="skill-mp">MP {{ s.mp_cost }}</span>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { ref, computed, watch } from 'vue'
+import { getSkills } from '../api/index.js'
 
 const props = defineProps({
   player: { type: Object, required: true }
 })
 
+const skills = ref({ passive_skills: [], active_skills: [] })
+
+// 플레이어 변경 시 스킬 로드
+async function loadSkills() {
+  if (props.player?.player_id) {
+    try {
+      skills.value = await getSkills(props.player.player_id)
+    } catch (e) {
+      // 조용히 무시
+    }
+  }
+}
+
+watch(() => props.player?.player_id, loadSkills, { immediate: true })
+
+const JOB_AFFINITY = {
+  warrior:['atk'], mage:['agi'], rogue:['spd'], priest:['mp_max'],
+  knight:['def'], archer:['agi'], berserker:['atk'], reaper:['spd'],
+  hero:['atk','def'], vampire:['spd'], dark_knight:['atk','def'], chaos_mage:['agi'],
+  swordsman:['atk'], monk:['def'], assassin:['spd'], shaman_w:['mp_max'],
+  scholar:['agi'], wanderer:['atk','agi'], blood_devil:['atk'], ghost_king:['agi'],
+  heaven_demon:['atk','agi'], poison_master:['agi'], possessed:['atk'], reborn_warrior:['atk'],
+  exorcist:['agi'], beast_tamer:['agi'], spirit_dancer:['spd'], taoist:['def','mp_max'],
+  thunder_mage:['agi'], shadow_fox:['spd'], demon_blood:['atk'], immortal_body:['def'],
+  heavenly_eye:['agi'], dragon_blood:['atk'], fallen_immortal:['agi'], phoenix:['spd'],
+  jobless:[],
+}
+
+function statClass(stat) {
+  const job = props.player.job_key || props.player.job_name
+  const primary = JOB_AFFINITY[job] || []
+  return primary.includes(stat) ? 'stat-primary' : ''
+}
+
 const STATUS_LABELS = {
-  bleeding: '🩸출혈',
-  poison:   '☠️중독',
-  burn:     '🔥화상',
-  stun:     '⚡기절',
-  freeze:   '❄️빙결',
-  regen:    '💚재생',
-  attack_up:'⬆️공격↑',
-  defense_up:'🛡️방어↑',
+  bleeding:   '🩸출혈',
+  poison:     '☠️중독',
+  burn:       '🔥화상',
+  stun:       '⚡기절',
+  freeze:     '❄️빙결',
+  regen:      '💚재생',
+  attack_up:  '⬆️공격↑',
+  defense_up: '🛡️방어↑',
 }
 
 const hpPct  = computed(() => Math.max(0, Math.min(100, (props.player.hp  / props.player.hp_max)  * 100)))
@@ -143,27 +203,37 @@ const hasStatus = computed(() =>
 .bar-fill.mp  { background: linear-gradient(90deg, #4466cc, #88aaff); }
 .bar-fill.exp { background: linear-gradient(90deg, #aa7700, #ffcc44); }
 
-.divider { border: none; border-top: 1px solid #2a2040; margin: 0.2rem 0; }
+.divider { border: none; border-top: 1px solid #1a1530; margin: 0.2rem 0; }
 
 .stats-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 0.4rem;
+  gap: 0.3rem;
 }
-.stat-item { font-size: 0.82rem; color: #a090c0; }
-.stat-item b { color: #e0d8c0; }
+.stat-item {
+  padding: 0.2rem 0.4rem;
+  border-radius: 4px;
+  font-size: 0.82rem;
+  color: #a090c0;
+}
+.stat-item.stat-primary {
+  background: rgba(212,175,55,0.08);
+  color: #d4af37;
+  border: 1px solid rgba(212,175,55,0.2);
+}
+.stat-item b { font-weight: bold; }
 
 .stat-points {
-  font-size: 0.82rem;
   color: #ffcc44;
-  background: rgba(255,200,0,0.08);
-  border: 1px solid rgba(255,200,0,0.2);
-  border-radius: 4px;
+  font-size: 0.82rem;
   padding: 0.3rem 0.5rem;
+  background: rgba(255,204,68,0.08);
+  border-radius: 4px;
+  border: 1px solid rgba(255,204,68,0.2);
 }
 
-.gold     { color: #ffcc44; font-size: 0.85rem; }
-.location { color: #8899aa; font-size: 0.8rem; }
+.gold     { color: #d4af37; font-size: 0.85rem; }
+.location { color: #6688aa; font-size: 0.8rem; }
 
 .status-effects {
   display: flex;
@@ -171,23 +241,70 @@ const hasStatus = computed(() =>
   gap: 0.3rem;
 }
 .status-tag {
-  font-size: 0.75rem;
-  padding: 0.2rem 0.4rem;
-  border-radius: 4px;
-  background: rgba(100,50,150,0.3);
-  border: 1px solid rgba(150,80,200,0.3);
-  color: #cc88ff;
+  font-size: 0.72rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 3px;
+  background: rgba(255,100,100,0.15);
+  border: 1px solid rgba(255,100,100,0.3);
+  color: #ff9999;
 }
-.status-tag.bleeding { background: rgba(150,30,30,0.3); border-color: rgba(200,60,60,0.3); color: #ff8888; }
-.status-tag.poison   { background: rgba(30,100,30,0.3); border-color: rgba(60,150,60,0.3); color: #88cc88; }
-.status-tag.burn     { background: rgba(150,70,0,0.3);  border-color: rgba(200,100,0,0.3); color: #ffaa44; }
-.status-tag.freeze   { background: rgba(20,80,150,0.3); border-color: rgba(40,120,200,0.3);color: #88ccff; }
+.status-tag.regen, .status-tag.attack_up, .status-tag.defense_up {
+  background: rgba(100,255,100,0.1);
+  border-color: rgba(100,255,100,0.3);
+  color: #88dd88;
+}
 
 .in-battle {
-  color: #ff6655;
-  font-size: 0.8rem;
+  color: #ff6644;
+  font-size: 0.82rem;
   font-weight: bold;
-  animation: pulse 1.5s infinite;
+  padding: 0.3rem 0.5rem;
+  background: rgba(255,100,68,0.1);
+  border: 1px solid rgba(255,100,68,0.3);
+  border-radius: 4px;
+  text-align: center;
 }
-@keyframes pulse { 50% { opacity: 0.5; } }
+
+/* ── 스킬 ─────────────────────────────────────── */
+.skills-section { display: flex; flex-direction: column; gap: 0.3rem; }
+
+.skills-title {
+  font-size: 0.8rem;
+  color: #9977cc;
+  font-weight: bold;
+  margin-bottom: 0.1rem;
+}
+
+.skill-item {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+}
+
+.skill-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  font-size: 0.65rem;
+  font-weight: bold;
+  flex-shrink: 0;
+}
+.skill-badge.passive {
+  background: rgba(100,150,255,0.2);
+  border: 1px solid rgba(100,150,255,0.4);
+  color: #88aaff;
+}
+.skill-badge.active {
+  background: rgba(255,150,50,0.2);
+  border: 1px solid rgba(255,150,50,0.4);
+  color: #ffaa55;
+}
+
+.skill-name { flex: 1; color: #c0b0e0; }
+.skill-lv   { color: #7755cc; font-size: 0.72rem; }
+.skill-mp   { color: #5588ff; font-size: 0.72rem; margin-left: 0.2rem; }
 </style>

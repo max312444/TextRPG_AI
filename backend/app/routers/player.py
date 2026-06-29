@@ -22,6 +22,7 @@ from ..engine.game_init import (
     promote_job, distribute_stat_points, recommend_stat_points,
 )
 from ..agent.tools import _get_player_status, _get_inventory
+from ..engine.skill import get_player_skills
 
 router = APIRouter(prefix="/player", tags=["player"])
 
@@ -84,6 +85,16 @@ async def api_promote_job(player_id: int):
     """직업 승급 (레벨 조건 충족 시)"""
     result = await promote_job(player_id)
     return PromoteJobResponse(**result)
+
+
+@router.get("/{player_id}/skills")
+async def api_get_skills(player_id: int):
+    """보유 스킬 목록 조회 (패시브/액티브 분리)"""
+    skills = await get_player_skills(player_id)
+    return {
+        "passive_skills": [s for s in skills if s["skill_type"] == "passive"],
+        "active_skills":  [s for s in skills if s["skill_type"] == "active"],
+    }
 
 
 @router.delete("/{player_id}", response_model=SuccessResponse)
