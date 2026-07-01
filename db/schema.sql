@@ -854,11 +854,13 @@ CREATE TABLE battles (
     total_dmg_dealt INTEGER DEFAULT 0,
     total_dmg_taken INTEGER DEFAULT 0,
     turns           INTEGER DEFAULT 0,
-    exp_gained      INTEGER DEFAULT 0,
-    gold_gained     INTEGER DEFAULT 0,
-    item_dropped    VARCHAR(100),
-    started_at      TIMESTAMP DEFAULT NOW(),
-    ended_at        TIMESTAMP
+    exp_gained          INTEGER DEFAULT 0,
+    gold_gained         INTEGER DEFAULT 0,
+    item_dropped        VARCHAR(100),
+    player_hp_at_start  INTEGER,
+    player_mp_at_start  INTEGER,
+    started_at          TIMESTAMP DEFAULT NOW(),
+    ended_at            TIMESTAMP
 );
 
 -- ============================================================

@@ -14,10 +14,11 @@ GET  /game/stories          — 세계관 목록
 """
 
 import json
+import random
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from ..schemas import (
-    GameMessageRequest,
+    GameMessageRequest, ExploreRequest,
     BattleStartRequest, BattleActionRequest,
     UseItemRequest, MoveLocationRequest,
     NpcRelationRequest, SaveMemoryRequest,
@@ -47,8 +48,9 @@ async def api_game_message(req: GameMessageRequest):
       {"type":"tool_result","tool":"...","data":{}}
       {"type":"done","data":null}
     """
-    # 메시지 히스토리 로드
-    history = await load_message_history(req.player_id, limit=20)
+    # 직전 4개 메시지(2턴)만 유지 — LLM이 몬스터 조우 맥락을 기억하기 위한 최소값.
+    # 수치(HP 등)는 시스템 프롬프트의 DB 값이 항상 우선한다.
+    history = await load_message_history(req.player_id, limit=4)
 
     async def event_stream():
         full_response = ""
@@ -102,6 +104,99 @@ async def api_get_history(player_id: int, limit: int = 50):
 # 전투
 # ============================================================
 
+@router.post("/explore")
+async def api_explore(req: ExploreRequest):
+    """
+    탐험 액션 — LLM 없이 즉시 랜덤 조우 판정.
+    반환:
+      { type: "battle", battle: {...} }        — 전투 시작
+      { type: "event",  message: "..." }       — 아이템 발견 등
+      { type: "safe",   message: "..." }       — 안전 탐험
+    """
+    from ..database import get_pool
+    from ..engine.battle import start_battle as _sb
+
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        player = await conn.fetchrow("""
+            SELECT p.id, p.story_config_id, p.current_location, p.active_battle_id
+            FROM players p WHERE p.id = $1
+        """, req.player_id)
+
+        if not player:
+            raise HTTPException(404, "플레이어를 찾을 수 없습니다.")
+
+        if player["active_battle_id"]:
+            # 이미 전투 중 — 현재 전투 반환
+            battle = await conn.fetchrow("""
+                SELECT id, monster_key, monster_name,
+                       monster_hp, monster_hp_max,
+                       monster_atk, monster_def, monster_agi, monster_spd, turns
+                FROM battles WHERE id = $1 AND is_active = TRUE
+            """, player["active_battle_id"])
+            if battle:
+                return {"type": "battle", "battle": dict(battle), "battle_id": battle["id"]}
+
+        loc = await conn.fetchrow("""
+            SELECT location_type, monster_pool
+            FROM locations
+            WHERE location_key = $1 AND story_config_id = $2
+        """, player["current_location"], player["story_config_id"])
+
+    loc_type    = loc["location_type"]   if loc else "field"
+    monster_pool = loc["monster_pool"]   if loc and loc["monster_pool"] else []
+    if isinstance(monster_pool, str):
+        monster_pool = json.loads(monster_pool) if monster_pool else []
+
+    # 마을에서는 전투 없음
+    if loc_type == "town" or not monster_pool:
+        return {"type": "safe", "message": "마을은 평화롭다. 모험을 떠나려면 필드로 이동하자."}
+
+    # 조우 확률 (던전 70%, 일반 필드 50%, 기타 40%)
+    rates = {"dungeon": 0.70, "field": 0.50}
+    rate = rates.get(loc_type, 0.45)
+
+    if random.random() < rate:
+        monster_key = random.choice(monster_pool)
+        try:
+            battle_result = await _sb(req.player_id, monster_key)
+            return {
+                "type":   "battle",
+                "battle": battle_result,
+                "battle_id": battle_result["battle_id"],
+            }
+        except Exception as e:
+            return {"type": "safe", "message": f"탐험 중 오류: {e}"}
+    else:
+        events = [
+            "바람이 불어왔다. 주변은 조용하다.",
+            "발자국 소리가 들렸지만 아무것도 없다.",
+            "멀리서 짐승 울음소리가 들린다.",
+            "오래된 돌 무덤을 발견했지만 특별한 것은 없다.",
+            "짧은 탐험 끝에 무사히 돌아왔다.",
+        ]
+        return {"type": "safe", "message": random.choice(events)}
+
+
+@router.get("/battle/current/{player_id}")
+async def api_get_current_battle(player_id: int):
+    """현재 진행 중인 전투 상태 조회 (프론트 전투 UI 초기화용)"""
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        battle = await conn.fetchrow("""
+            SELECT id, monster_key, monster_name,
+                   monster_hp, monster_hp_max,
+                   monster_atk, monster_def, monster_agi, monster_spd,
+                   turns, total_dmg_dealt, total_dmg_taken
+            FROM battles
+            WHERE player_id = $1 AND is_active = TRUE
+            ORDER BY started_at DESC LIMIT 1
+        """, player_id)
+    if not battle:
+        return {"active": False}
+    return {"active": True, **dict(battle)}
+
+
 @router.post("/battle/start")
 async def api_start_battle(req: BattleStartRequest):
     result = await _start_battle(req.player_id, req.monster_key)
@@ -112,9 +207,12 @@ async def api_start_battle(req: BattleStartRequest):
 
 @router.post("/battle/action")
 async def api_battle_action(req: BattleActionRequest):
-    result = await _battle_action(req.player_id, req.action, req.item_id)
+    try:
+        result = await _battle_action(req.player_id, req.action, req.item_id)
+    except Exception as e:
+        raise HTTPException(500, detail=str(e))
     if "error" in result:
-        raise HTTPException(400, result["error"])
+        raise HTTPException(400, detail=result["error"])
     return result
 
 

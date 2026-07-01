@@ -129,42 +129,37 @@ def _calc_damage(
     attacker_status: dict,
 ) -> tuple[int, bool, bool]:
     """
-    데미지 계산
+    데미지 계산 (빠른 전투 튜닝: 3~5턴 목표)
     반환: (damage, is_crit, is_dodge)
     """
-    # 1. 회피 판정 (방어자 AGI 기반)
-    # 빙결 상태면 회피 불가
+    # 1. 회피 판정 — 최대 20%로 제한 (전투 템포 가속)
     if "freeze" in target_status:
         dodge_chance = 0.0
     else:
-        dodge_chance = min(0.35, target_agi * 0.015)
+        dodge_chance = min(0.20, target_agi * 0.008)
 
     if random.random() < dodge_chance:
-        return 0, False, True   # 회피 성공
+        return 0, False, True
 
-    # 2. 기본 데미지
-    base = max(1, atk - def_)
+    # 2. 기본 데미지 — DEF 40%만 흡수, 최소 ATK×35% 보장
+    net = atk - int(def_ * 0.40)
+    base = max(int(atk * 0.35), net)
 
-    # 3. ±20% 편차
-    variance = random.uniform(0.8, 1.2)
+    # 3. ±15% 편차
+    variance = random.uniform(0.85, 1.15)
     damage = int(base * variance)
 
-    # 4. 크리티컬 (공격자 AGI 기반)
-    crit_chance = min(0.30, agi * 0.02)
+    # 4. 크리티컬 — AGI 기반 최대 25%, 배율 1.8x
+    crit_chance = min(0.25, agi * 0.015)
     is_crit = random.random() < crit_chance
     if is_crit:
-        damage = int(damage * 1.5)
+        damage = int(damage * 1.8)
 
     # 5. 상태이상 보정
-    # 공격자 출혈 → 공격력 -15%
     if "bleeding" in attacker_status:
         damage = int(damage * 0.85)
-
-    # 방어자 기절 → 받는 피해 +30%
     if "stun" in target_status:
         damage = int(damage * 1.3)
-
-    # 방어자 화상 → 방어력 -20% (base 재계산)
     if "burn" in target_status:
         damage = int(damage * 1.2)
 
@@ -304,9 +299,9 @@ def _scale_monster_stats(monster: dict, player_level: int, difficulty: float) ->
     scale = max(0.8, min(2.5, raw_scale * difficulty))
 
     return {
-        "hp":  max(10,  int(monster["hp"]  * scale)),
+        "hp":  max(10,  int(monster["hp"]  * scale * 0.65)),   # HP 35% 감소 → 3~5턴 전투
         "atk": max(3,   int(monster["atk"] * scale)),
-        "def": max(1,   int(monster["def"] * scale)),
+        "def": max(1,   int(monster["def"] * scale * 0.80)),   # DEF도 완화
         "agi": max(1,   int(monster["agi"] * scale)),
         "spd": max(1,   int(monster["spd"] * scale)),
     }
@@ -326,14 +321,29 @@ async def start_battle(player_id: int, monster_key: str) -> dict:
     pool = await get_pool()
 
     async with pool.acquire() as conn:
-        # 기존 활성 전투 강제 종료
+        # 기존 활성 전투 강제 종료 + 중단 시 HP 복구
+        old_battle = await conn.fetchrow("""
+            SELECT player_hp_at_start, player_mp_at_start
+            FROM battles WHERE player_id = $1 AND is_active = TRUE
+        """, player_id)
+
         await conn.execute("""
             UPDATE battles SET is_active = FALSE, result = 'interrupted', ended_at = NOW()
             WHERE player_id = $1 AND is_active = TRUE
         """, player_id)
 
+        # 이전 전투가 중단됐으면 전투 시작 당시 HP/MP로 복구
+        if old_battle and old_battle["player_hp_at_start"]:
+            await conn.execute("""
+                UPDATE players SET
+                    hp = LEAST($1, hp_max),
+                    mp = LEAST($2, mp_max),
+                    active_battle_id = NULL
+                WHERE id = $3
+            """, old_battle["player_hp_at_start"], old_battle["player_mp_at_start"] or 0, player_id)
+
         player = await conn.fetchrow(
-            "SELECT story_config_id, level, difficulty FROM players WHERE id = $1",
+            "SELECT story_config_id, level, difficulty, hp, mp FROM players WHERE id = $1",
             player_id
         )
         if not player:
@@ -356,8 +366,9 @@ async def start_battle(player_id: int, monster_key: str) -> dict:
                 player_id, monster_key, monster_name,
                 monster_hp, monster_hp_max,
                 monster_atk, monster_def, monster_agi, monster_spd,
-                monster_status, is_active
-            ) VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, '{}', TRUE)
+                monster_status, is_active,
+                player_hp_at_start, player_mp_at_start
+            ) VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, '{}', TRUE, $9, $10)
             RETURNING id
         """,
             player_id,
@@ -368,6 +379,8 @@ async def start_battle(player_id: int, monster_key: str) -> dict:
             scaled["def"],
             scaled["agi"],
             scaled["spd"],
+            player["hp"],
+            player["mp"],
         )
 
         await conn.execute(
@@ -397,8 +410,9 @@ async def start_battle(player_id: int, monster_key: str) -> dict:
 
 async def run_turn(
     player_id: int,
-    action: str,           # "attack" | "use_item" | "flee"
+    action: str,                       # "attack" | "use_item" | "flee"
     item_id: Optional[int] = None,
+    skill_multiplier: float = 1.0,     # 액티브 스킬 데미지 배율 (기본 1.0 = 일반 공격)
 ) -> TurnResult:
     """
     한 턴 처리.
@@ -499,7 +513,8 @@ async def run_turn(
 
         elif action == "attack" and not player_cc:
             dmg, is_crit, monster_dodged = _calc_damage(
-                atk=effective_atk, def_=player["monster_def"],
+                atk=int(effective_atk * skill_multiplier),
+                def_=player["monster_def"],
                 agi=effective_agi, target_agi=player["monster_agi"],
                 target_status=monster_status, attacker_status=player_status,
             )
@@ -642,7 +657,7 @@ async def run_turn(
         result.result = "lose"
         await _apply_defeat(player_id, player["battle_id"])
 
-    await _save_turn(player, result, new_pstatus, new_mstatus)
+    await _save_turn(player, result, new_pstatus, new_mstatus, action)
     return result
 
 
@@ -808,13 +823,6 @@ async def _apply_victory(player: dict, result: TurnResult) -> TurnResult:
             player["id"],
         )
 
-        # 레벨업 시 스킬 해금
-        if leveled_up:
-            try:
-                await check_level_skills(player["id"], new_level)
-            except Exception:
-                pass
-
         # 전투 종료 기록
         await conn.execute("""
             UPDATE battles SET
@@ -831,21 +839,24 @@ async def _apply_victory(player: dict, result: TurnResult) -> TurnResult:
             player["battle_id"],
         )
 
-        # 아이템 드롭
-        drop = await _roll_drop(
-            player["id"],
-            player["story_config_id"],
-            monster["drop_table"],
-            monster["tier"],
-            pool,
-            conn,
-        )
-
-        if drop:
-            await conn.execute(
-                "UPDATE battles SET item_dropped = $1 WHERE id = $2",
-                drop["item_key"], player["battle_id"]
+        # 아이템 드롭 (실패해도 승리 처리에는 영향 없음)
+        drop = None
+        try:
+            drop = await _roll_drop(
+                player["id"],
+                player["story_config_id"],
+                monster["drop_table"],
+                monster["tier"],
+                pool,
+                conn,
             )
+            if drop:
+                await conn.execute(
+                    "UPDATE battles SET item_dropped = $1 WHERE id = $2",
+                    drop["item_key"], player["battle_id"]
+                )
+        except Exception as e:
+            print(f"[DROP ERROR] player={player['id']}: {e}")
 
     result.exp_gained         = exp_gain
     result.gold_gained        = gold_gain
@@ -854,7 +865,7 @@ async def _apply_victory(player: dict, result: TurnResult) -> TurnResult:
     result.stat_points_gained = stat_points
     result.item_dropped       = drop
 
-    # 레벨업 시 새 스킬 해금 체크
+    # 레벨업 시 새 스킬 해금 체크 (1회만)
     if leveled_up:
         try:
             await check_level_skills(player["id"], new_level)
@@ -905,7 +916,7 @@ async def _apply_defeat(player_id: int, battle_id: int):
 async def _roll_drop(
     player_id: int,
     story_config_id: int,
-    drop_table: list,
+    drop_table,
     tier: str,
     pool,
     conn,
@@ -914,8 +925,19 @@ async def _roll_drop(
     몬스터 드롭 판정 — 순서대로 확률 판정, 첫 성공만 드롭.
     boss 등급은 드롭 테이블 전부 실패해도 소비 아이템 보장.
     """
+    # DB가 text 컬럼으로 저장한 경우 JSON 파싱
+    if isinstance(drop_table, str):
+        try:
+            drop_table = json.loads(drop_table) if drop_table else []
+        except (json.JSONDecodeError, TypeError):
+            drop_table = []
+    if not isinstance(drop_table, list):
+        drop_table = []
+
     if drop_table:
         for entry in drop_table:
+            if not isinstance(entry, dict):
+                continue
             item_key = entry.get("item_key")
             chance   = entry.get("chance", 0.1)
             if random.random() < chance:
@@ -1019,7 +1041,7 @@ async def _add_item_to_inventory(player_id: int, item_def, conn) -> dict:
 # DB 저장 (턴 후)
 # ============================================================
 
-async def _save_turn(player: dict, result: TurnResult, new_pstatus, new_mstatus):
+async def _save_turn(player: dict, result: TurnResult, new_pstatus, new_mstatus, action: str = "attack"):
     """턴 결과를 DB에 저장. 에러 시에도 최소한 HP는 저장."""
     if result.is_battle_over:
         return
@@ -1071,7 +1093,7 @@ async def _save_turn(player: dict, result: TurnResult, new_pstatus, new_mstatus)
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             """,
                 player["battle_id"], player["id"],
-                result.turn_number, "attack",
+                result.turn_number, action,
                 result.player_dmg, result.is_crit, result.player_dodged,
                 result.monster_dmg, result.player_status_dmg,
                 result.player_hp_after, result.monster_hp_after,

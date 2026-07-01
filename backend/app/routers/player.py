@@ -22,7 +22,7 @@ from ..engine.game_init import (
     promote_job, distribute_stat_points, recommend_stat_points,
 )
 from ..agent.tools import _get_player_status, _get_inventory
-from ..engine.skill import get_player_skills
+from ..engine.skill import get_player_skills, get_all_job_skills
 
 router = APIRouter(prefix="/player", tags=["player"])
 
@@ -95,6 +95,12 @@ async def api_get_skills(player_id: int):
         "passive_skills": [s for s in skills if s["skill_type"] == "passive"],
         "active_skills":  [s for s in skills if s["skill_type"] == "active"],
     }
+
+
+@router.get("/{player_id}/skills/all")
+async def api_get_all_skills(player_id: int):
+    """직업 전체 스킬 목록 (보유 + 잠긴 스킬) — 스킬 창 UI용"""
+    return await get_all_job_skills(player_id)
 
 
 @router.delete("/{player_id}", response_model=SuccessResponse)

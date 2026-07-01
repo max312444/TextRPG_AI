@@ -79,7 +79,7 @@ TOOLS = [
     },
     {
         "name": "battle_action",
-        "description": "전투 중 플레이어의 행동을 처리한다. 반드시 이 Tool 결과로만 데미지/승패를 서술한다. 턴당 1회만 호출 가능.",
+        "description": "전투 중 플레이어의 행동을 처리한다. 반드시 이 Tool 결과로만 데미지/승패를 서술한다. 턴당 1회만 호출 가능. 액티브 스킬 사용 시: use_skill 결과의 effect_value를 skill_multiplier에 전달하라.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -89,7 +89,8 @@ TOOLS = [
                     "enum": ["attack", "use_item", "flee"],
                     "description": "행동 종류"
                 },
-                "item_id": {"type": "integer", "description": "use_item 시 사용할 인벤토리 아이템 ID"}
+                "item_id": {"type": "integer", "description": "use_item 시 사용할 인벤토리 아이템 ID"},
+                "skill_multiplier": {"type": "number", "description": "액티브 스킬 사용 시 데미지 배율 (use_skill 결과의 effect_value). 일반 공격은 생략(기본 1.0)."}
             },
             "required": ["player_id", "action"]
         }
@@ -492,8 +493,14 @@ async def _start_battle(player_id: int, monster_key: str) -> dict:
 # 4. battle_action
 # ============================================================
 
-async def _battle_action(player_id: int, action: str, item_id: int = None) -> dict:
-    result = await run_turn(player_id, action, item_id)
+async def _battle_action(player_id: int, action: str, item_id: int = None, skill_multiplier: float = 1.0) -> dict:
+    try:
+        result = await run_turn(player_id, action, item_id, skill_multiplier)
+    except ValueError as e:
+        return {"error": str(e)}
+    except Exception as e:
+        import traceback; traceback.print_exc()
+        return {"error": f"전투 처리 오류: {e}"}
 
     # TurnResult → dict 직렬화
     output = {
@@ -1012,11 +1019,12 @@ async def _update_quest(player_id: int, quest_id: int, status: str) -> dict:
         if not quest:
             return {"error": "퀘스트를 찾을 수 없습니다."}
 
-        completed_at = "NOW()" if status == "completed" else "NULL"
-        await conn.execute(f"""
-            UPDATE quests SET status = $1, completed_at = {completed_at}
+        import datetime
+        completed_at = datetime.datetime.utcnow() if status == "completed" else None
+        await conn.execute("""
+            UPDATE quests SET status = $1, completed_at = $3
             WHERE id = $2
-        """, status, quest_id)
+        """, status, quest_id, completed_at)
 
         reward = {}
         if status == "completed":

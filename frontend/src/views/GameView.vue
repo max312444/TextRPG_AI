@@ -1,50 +1,181 @@
 <template>
-  <div class="game-layout">
-    <!-- 왼쪽: 채팅 영역 -->
-    <div class="chat-area">
-      <div class="messages" ref="messagesEl">
-        <div
-          v-for="(msg, i) in store.messages"
-          :key="i"
-          class="message"
-          :class="msg.role"
-        >
-          <span class="role-label" v-if="msg.role === 'gm'">📜 GM</span>
-          <span class="role-label user-label" v-else>⚔️ {{ playerName }}</span>
-          <div class="msg-body" v-html="formatMessage(msg.text)"></div>
+  <div class="game-root">
+
+    <!-- ══════════════════════════════════════════════════
+         전투 화면 (전투 중일 때 전체 영역 오버레이)
+    ══════════════════════════════════════════════════ -->
+    <transition name="battle-slide">
+      <div class="battle-screen" v-if="store.inBattle && store.currentBattle">
+
+        <!-- 몬스터 영역 -->
+        <div class="monster-zone">
+          <div class="monster-card">
+            <div class="monster-portrait">
+              <span class="monster-emoji">{{ monsterEmoji }}</span>
+            </div>
+            <div class="monster-info">
+              <div class="monster-name">{{ store.currentBattle.monster_name }}</div>
+              <div class="hp-row">
+                <span class="hp-label">HP</span>
+                <div class="hp-bar-wrap">
+                  <div class="hp-bar monster" :style="{ width: monsterHpPct + '%' }"
+                       :class="{ 'hp-critical': monsterHpPct < 25 }"></div>
+                </div>
+                <span class="hp-text">{{ store.currentBattle.monster_hp }}/{{ store.currentBattle.monster_hp_max }}</span>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <!-- 로딩 인디케이터 -->
-        <div class="message gm" v-if="store.isLoading">
-          <span class="role-label">📜 GM</span>
-          <div class="msg-body typing">▌</div>
+        <!-- 전투 이펙트 영역 -->
+        <div class="battle-fx-zone">
+          <transition name="dmg-pop" mode="out-in">
+            <div class="battle-fx" :key="fxKey" v-if="store.lastTurnResult">
+              <div class="fx-dealt" v-if="store.lastTurnResult.player_dmg > 0">
+                <span class="fx-crit" v-if="store.lastTurnResult.is_crit">💥 CRIT!</span>
+                <span class="fx-num">-{{ store.lastTurnResult.player_dmg }}</span>
+              </div>
+              <div class="fx-taken" v-if="store.lastTurnResult.monster_dmg > 0">
+                <span class="fx-taken-num">💔 -{{ store.lastTurnResult.monster_dmg }}</span>
+              </div>
+              <div class="fx-dodge" v-if="store.lastTurnResult.player_dodged">✨ 회피!</div>
+              <div class="fx-miss"  v-if="store.lastTurnResult.monster_dodged">빗나감!</div>
+            </div>
+          </transition>
+        </div>
+
+        <!-- 플레이어 HP 영역 -->
+        <div class="player-battle-zone">
+          <div class="player-battle-info" v-if="store.player">
+            <span class="pb-name">{{ store.player.name }}</span>
+            <div class="hp-row">
+              <span class="hp-label">HP</span>
+              <div class="hp-bar-wrap">
+                <div class="hp-bar player" :style="{ width: playerHpPct + '%' }"
+                     :class="{ 'hp-critical': playerHpPct < 25 }"></div>
+              </div>
+              <span class="hp-text">{{ store.player.hp }}/{{ store.player.hp_max }}</span>
+            </div>
+            <div class="mp-row" v-if="store.player.mp_max > 0">
+              <span class="hp-label mp-l">MP</span>
+              <div class="hp-bar-wrap">
+                <div class="hp-bar mp" :style="{ width: playerMpPct + '%' }"></div>
+              </div>
+              <span class="hp-text">{{ store.player.mp }}/{{ store.player.mp_max }}</span>
+            </div>
+          </div>
+          <div class="turn-badge">{{ store.currentBattle.turns }}턴</div>
+        </div>
+
+        <!-- 전투 액션 버튼 (도주 없음 — HP=0만 종료 조건) -->
+        <div class="battle-btn-row">
+          <button class="bbtn attack"
+            @click="doBattle('attack')"
+            :disabled="store.battleLoading">
+            <span class="bbtn-icon">⚔️</span>
+            <span class="bbtn-label">공격</span>
+          </button>
+          <button class="bbtn skill"
+            @click="doBattle('attack')"
+            :disabled="store.battleLoading">
+            <span class="bbtn-icon">🔮</span>
+            <span class="bbtn-label">스킬</span>
+          </button>
+          <button class="bbtn item"
+            @click="doBattle('use_item')"
+            :disabled="store.battleLoading">
+            <span class="bbtn-icon">💊</span>
+            <span class="bbtn-label">아이템</span>
+          </button>
+        </div>
+
+        <!-- 전투 로그 (최근 3줄) -->
+        <div class="battle-log" ref="battleLogEl">
+          <div
+            v-for="(msg, i) in battleMessages"
+            :key="i"
+            class="blog-line"
+          >{{ msg }}</div>
+        </div>
+
+      </div>
+    </transition>
+
+    <!-- ══════════════════════════════════════════════════
+         탐험 화면 (비전투 상태)
+    ══════════════════════════════════════════════════ -->
+    <div class="explore-screen" v-if="!store.inBattle">
+
+      <!-- GM 서술 채팅 영역 -->
+      <div class="gm-chat" ref="messagesEl">
+        <div v-for="(msg, i) in store.messages" :key="i"
+             class="chat-msg" :class="msg.role">
+          <div class="chat-label" v-if="msg.role === 'gm'">📜 GM</div>
+          <div class="chat-label user-lbl" v-else>⚔️ {{ playerName }}</div>
+          <div class="chat-body" v-html="formatMsg(msg.text)"></div>
+        </div>
+        <div class="chat-msg gm" v-if="store.isLoading">
+          <div class="chat-label">📜 GM</div>
+          <div class="chat-body typing">▌</div>
         </div>
       </div>
 
-      <!-- 선택지 버튼 영역 -->
-      <div class="choices-area" v-if="store.choices.length > 0 && !store.isLoading">
-        <button
-          v-for="choice in store.choices"
-          :key="choice.number"
-          class="choice-btn"
-          @click="selectChoice(choice)"
+      <!-- 탐험 액션바 -->
+      <div class="action-bar">
+        <!-- 탐험 버튼 (LLM 없이 즉시 랜덤 조우) -->
+        <button class="action-btn explore-btn"
+          @click="doExplore"
+          :disabled="store.isExploring || store.isLoading"
+          title="LLM 없이 즉시 탐험 (랜덤 조우)"
         >
-          <span class="choice-number">{{ choice.number }}</span>
-          <span class="choice-text">{{ choice.text }}</span>
+          <span>⚔</span>
+          <span>{{ store.isExploring ? '탐험 중...' : '탐험하기' }}</span>
         </button>
-      </div>
 
-      <!-- 로딩 중 안내 -->
-      <div class="choices-area" v-else-if="store.isLoading">
-        <div class="waiting-text">GM이 상황을 묘사하고 있습니다...</div>
+        <!-- LLM 선택지 버튼들 -->
+        <template v-if="store.choices.length > 0 && !store.isLoading">
+          <button
+            v-for="choice in store.choices"
+            :key="choice.number"
+            class="action-btn choice-btn"
+            @click="selectChoice(choice)"
+          >
+            <span class="choice-num">{{ choice.number }}</span>
+            <span>{{ choice.text }}</span>
+          </button>
+        </template>
+
+        <div class="loading-hint" v-else-if="store.isLoading">
+          GM이 상황을 묘사하고 있습니다...
+        </div>
       </div>
     </div>
 
-    <!-- 오른쪽: 플레이어 상태 패널 -->
-    <aside class="status-panel" v-if="store.player">
-      <PlayerStatus :player="store.player" />
-      <button class="btn-home" @click="goHome">🏠 메인 화면</button>
+    <!-- ══════════════════════════════════════════════════
+         우측: 플레이어 상태 패널 (항상 표시)
+    ══════════════════════════════════════════════════ -->
+    <aside class="side-panel" v-if="store.player">
+      <PlayerStatus :player="store.player" @player-updated="store.loadPlayer(store.player.player_id)" />
+      <button class="home-btn" @click="goHome">🏠 메인</button>
     </aside>
+
+    <!-- ══════════════════════════════════════════════════
+         게임 오버 오버레이 (플레이어 HP = 0)
+    ══════════════════════════════════════════════════ -->
+    <transition name="gameover-fade">
+      <div class="gameover-overlay" v-if="store.gameOver">
+        <div class="gameover-box">
+          <div class="gameover-skull">💀</div>
+          <div class="gameover-title">GAME OVER</div>
+          <div class="gameover-sub">{{ store.player?.name ?? '모험가' }}은(는) 쓰러졌다...</div>
+          <div class="gameover-hint">잠시 후 메인 화면으로 돌아갑니다</div>
+          <div class="gameover-bar-wrap">
+            <div class="gameover-bar" :style="{ width: gameOverProgress + '%' }"></div>
+          </div>
+        </div>
+      </div>
+    </transition>
+
   </div>
 </template>
 
@@ -57,45 +188,112 @@ import PlayerStatus from '../components/PlayerStatus.vue'
 const router     = useRouter()
 const store      = useGameStore()
 const messagesEl = ref(null)
+const battleLogEl= ref(null)
+const fxKey      = ref(0)   // transition key for damage pop
 
 const playerName = computed(() =>
   store.player?.name || localStorage.getItem('player_name') || '모험가'
 )
 
-// 메시지 스크롤 자동 내리기
+// HP 퍼센트
+const monsterHpPct = computed(() => {
+  if (!store.currentBattle) return 0
+  return Math.max(0, Math.min(100,
+    (store.currentBattle.monster_hp / store.currentBattle.monster_hp_max) * 100
+  ))
+})
+const playerHpPct = computed(() =>
+  store.player
+    ? Math.max(0, Math.min(100, (store.player.hp / store.player.hp_max) * 100))
+    : 0
+)
+const playerMpPct = computed(() =>
+  store.player && store.player.mp_max > 0
+    ? Math.max(0, Math.min(100, (store.player.mp / store.player.mp_max) * 100))
+    : 0
+)
+
+// 몬스터 이모지 (이름 기반 간단 매핑)
+const monsterEmoji = computed(() => {
+  const name = store.currentBattle?.monster_name ?? ''
+  if (name.includes('드래곤') || name.includes('용')) return '🐲'
+  if (name.includes('늑대') || name.includes('이리')) return '🐺'
+  if (name.includes('고블린')) return '👺'
+  if (name.includes('오크') || name.includes('오우거')) return '👹'
+  if (name.includes('슬라임')) return '🫧'
+  if (name.includes('해골') || name.includes('언데드') || name.includes('스켈레톤')) return '💀'
+  if (name.includes('뱀') || name.includes('독')) return '🐍'
+  if (name.includes('박쥐')) return '🦇'
+  if (name.includes('거미')) return '🕷️'
+  if (name.includes('요괴') || name.includes('귀신')) return '👻'
+  if (name.includes('좀비')) return '🧟'
+  if (name.includes('악마') || name.includes('데몬')) return '😈'
+  return '⚔️'
+})
+
+// 전투 로그용 메시지 (최근 5개)
+const battleMessages = computed(() => {
+  return store.messages
+    .filter(m => m.role === 'gm')
+    .slice(-5)
+    .map(m => m.text.replace(/<[^>]*>/g, '').slice(0, 60))
+})
+
+// lastTurnResult 바뀌면 데미지 이펙트 트리거
+watch(() => store.lastTurnResult, (v) => {
+  if (v) fxKey.value++
+})
+
+// ── 게임 오버 감지 → 3초 뒤 메인으로 ───────────────────────
+const GAMEOVER_DURATION = 3000  // ms
+const gameOverProgress  = ref(0)
+let _goTimer = null
+
+watch(() => store.gameOver, (isOver) => {
+  if (!isOver) return
+  gameOverProgress.value = 0
+  const start = Date.now()
+  const tick = () => {
+    const elapsed = Date.now() - start
+    gameOverProgress.value = Math.min(100, (elapsed / GAMEOVER_DURATION) * 100)
+    if (elapsed < GAMEOVER_DURATION) {
+      _goTimer = requestAnimationFrame(tick)
+    } else {
+      store.resetGame()
+      router.push('/')
+    }
+  }
+  _goTimer = requestAnimationFrame(tick)
+})
+
+// 채팅 스크롤
 watch(() => store.messages, async () => {
   await nextTick()
   if (messagesEl.value) {
     messagesEl.value.scrollTop = messagesEl.value.scrollHeight
   }
+  if (battleLogEl.value) {
+    battleLogEl.value.scrollTop = battleLogEl.value.scrollHeight
+  }
 }, { deep: true })
 
 onMounted(async () => {
   const player_id = Number(localStorage.getItem('player_id'))
-  if (!player_id) {
-    router.push('/')
-    return
-  }
+  if (!player_id) { router.push('/'); return }
 
   const isNewGame = localStorage.getItem('is_new_game') === 'true'
-
-  // 강제 초기화 — 이전 캐릭터 데이터 절대 남기지 않음
   store.resetGame()
-
-  // 백엔드에서 이 캐릭터의 최신 데이터 로드
   await store.loadPlayer(player_id)
 
   if (isNewGame) {
-    // 새 게임 — 히스토리 로드하지 않음, 바로 시작
     localStorage.removeItem('is_new_game')
-    await store.sendMessage('게임을 시작한다. 현재 상황을 설명해줘.')
+    await store.sendMessage('게임을 시작한다. 현재 상황과 주변 환경을 짧게 설명해줘.')
   } else {
-    // 이어하기 — 이 캐릭터의 히스토리만 로드
     await store.loadHistory(player_id)
     if (store.messages.length === 0) {
-      await store.sendMessage('게임을 시작한다. 현재 상황을 설명해줘.')
-    } else if (store.choices.length === 0) {
-      await store.sendMessage('이전 모험에서 이어서 계속 진행한다.')
+      await store.sendMessage('게임을 이어한다. 현재 상황을 간단히 설명해줘.')
+    } else if (store.choices.length === 0 && !store.inBattle) {
+      await store.sendMessage('현재 상황과 선택지를 알려줘.')
     }
   }
 })
@@ -110,184 +308,496 @@ function selectChoice(choice) {
   store.sendMessage(`${choice.number}. ${choice.text}`)
 }
 
-function formatMessage(text) {
+async function doExplore() {
+  await store.explore()
+}
+
+async function doBattle(action) {
+  await store.executeBattleTurn(action)
+}
+
+function formatMsg(text) {
   if (!text) return ''
   return text
     .replace(/\[([^\]]*HP[^\]]*)\]/g, '<span class="hl-hp">[$1]</span>')
-    .replace(/\[치명타!\]/g, '<span class="hl-crit">[치명타!]</span>')
+    .replace(/치명타!/g, '<span class="hl-crit">치명타!</span>')
     .replace(/\[(\d+) 데미지\]/g, '<span class="hl-dmg">[$1 데미지]</span>')
-    .replace(/\[(출혈|중독|화상|기절|빙결)[^\]]*\]/g, '<span class="hl-status">[$1]</span>')
-    .replace(/(⚠.*오류.*|일시적.*오류.*|시스템.*처리.*|재시도.*)/g, '<span class="hl-error">$1</span>')
-    .replace(/✦\s*\[에픽[^\]]*\]/g, '<span class="hl-epic">$&</span>')
+    .replace(/🏆.*전투 승리.*/g, '<span class="hl-win">$&</span>')
     .replace(/\n/g, '<br/>')
 }
 </script>
 
 <style scoped>
-.game-layout {
+/* ── 루트 레이아웃 ─────────────────────────── */
+.game-root {
   display: flex;
   height: 100vh;
-  background: #0a0a0f;
+  background: #07070f;
+  overflow: hidden;
+  position: relative;
+}
+
+/* ══════════════════════════════════════════
+   전투 화면
+══════════════════════════════════════════ */
+.battle-screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(180deg, #0d0510 0%, #0a0a18 100%);
   overflow: hidden;
 }
 
-/* ── 채팅 영역 ─────────────────────────────── */
-.chat-area {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+/* 몬스터 존 */
+.monster-zone {
+  flex: 0 0 auto;
+  padding: 1.2rem 1.5rem 0.5rem;
+  background: linear-gradient(180deg, #110820 0%, transparent 100%);
 }
-
-.messages {
-  flex: 1;
-  overflow-y: auto;
-  padding: 1.5rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-.messages::-webkit-scrollbar { width: 6px; }
-.messages::-webkit-scrollbar-track { background: transparent; }
-.messages::-webkit-scrollbar-thumb { background: #2a2040; border-radius: 3px; }
-
-.message {
-  display: flex;
-  flex-direction: column;
-  max-width: 90%;
-}
-.message.user { align-self: flex-end; align-items: flex-end; }
-.message.gm   { align-self: flex-start; }
-
-.role-label {
-  font-size: 0.75rem;
-  color: #7755cc;
-  margin-bottom: 0.3rem;
-}
-.role-label.user-label { color: #88aacc; }
-
-.msg-body {
-  padding: 0.8rem 1.1rem;
-  border-radius: 8px;
-  line-height: 1.7;
-  font-size: 0.95rem;
-}
-.message.gm .msg-body {
-  background: #14101e;
-  border: 1px solid #2a2040;
-  color: #e0d8c0;
-  border-top-left-radius: 2px;
-}
-.message.user .msg-body {
-  background: #1a1535;
-  border: 1px solid #3a2e60;
-  color: #c0d0ff;
-  border-top-right-radius: 2px;
-}
-
-.typing {
-  animation: blink 0.8s infinite;
-  color: #7755cc;
-}
-@keyframes blink { 50% { opacity: 0; } }
-
-/* ── 선택지 버튼 영역 ─────────────────────── */
-.choices-area {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding: 1rem 1.5rem 1.2rem;
-  border-top: 1px solid #1a1530;
-  background: #0d0b16;
-}
-
-.choice-btn {
+.monster-card {
   display: flex;
   align-items: center;
-  gap: 0.8rem;
-  width: 100%;
-  padding: 0.85rem 1.2rem;
-  background: #14101e;
-  border: 1px solid #2a2040;
-  border-radius: 8px;
-  color: #d0c4e8;
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 0.95rem;
-  text-align: left;
-  transition: all 0.2s;
+  gap: 1.2rem;
+  background: rgba(255,255,255,0.03);
+  border: 1px solid rgba(255,80,60,0.2);
+  border-radius: 12px;
+  padding: 0.9rem 1.2rem;
 }
-.choice-btn:hover {
-  border-color: #d4af37;
-  background: #1f1830;
-  color: #f0e8d0;
-  transform: translateX(4px);
-}
-.choice-btn:active {
-  background: #2a2040;
-  transform: translateX(2px);
-}
-
-.choice-number {
+.monster-portrait {
+  width: 64px;
+  height: 64px;
+  background: rgba(255,80,60,0.08);
+  border: 1px solid rgba(255,80,60,0.25);
+  border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: rgba(212, 175, 55, 0.15);
-  border: 1px solid rgba(212, 175, 55, 0.4);
-  color: #d4af37;
-  font-size: 0.82rem;
+  font-size: 2rem;
+  flex-shrink: 0;
+}
+.monster-info { flex: 1; }
+.monster-name {
+  font-size: 1.1rem;
   font-weight: bold;
+  color: #ff7755;
+  margin-bottom: 0.5rem;
+}
+.hp-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.hp-label {
+  font-size: 0.72rem;
+  color: #664444;
+  font-weight: bold;
+  width: 20px;
   flex-shrink: 0;
 }
-
-.choice-text {
+.mp-l { color: #334488; }
+.hp-bar-wrap {
   flex: 1;
+  height: 8px;
+  background: #1a0e1e;
+  border-radius: 4px;
+  overflow: hidden;
 }
-
-.waiting-text {
-  color: #665588;
-  font-size: 0.85rem;
-  text-align: center;
-  padding: 0.5rem;
+.hp-bar {
+  height: 100%;
+  border-radius: 4px;
+  transition: width 0.5s cubic-bezier(0.4, 0, 0.2, 1);
 }
-
-/* ── 상태 패널 ─────────────────────────────── */
-.status-panel {
-  width: 260px;
-  border-left: 1px solid #1a1530;
-  background: #0d0b16;
-  overflow-y: auto;
-  padding: 1.2rem;
+.hp-bar.monster  { background: linear-gradient(90deg, #bb2200, #ff5533); }
+.hp-bar.player   { background: linear-gradient(90deg, #1a9944, #44cc77); }
+.hp-bar.mp       { background: linear-gradient(90deg, #1144bb, #4488ff); }
+.hp-bar.hp-critical { background: linear-gradient(90deg, #880000, #cc1100); animation: pulse-hp 0.6s infinite alternate; }
+@keyframes pulse-hp { from { opacity:0.8 } to { opacity:1 } }
+.hp-text {
+  font-size: 0.75rem;
+  color: #886666;
+  width: 60px;
+  text-align: right;
   flex-shrink: 0;
+}
+
+/* 이펙트 존 */
+.battle-fx-zone {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem;
+  min-height: 80px;
+}
+.battle-fx {
+  text-align: center;
+}
+.fx-dealt { margin-bottom: 0.3rem; }
+.fx-num {
+  font-size: 2.2rem;
+  font-weight: 900;
+  color: #ffcc22;
+  text-shadow: 0 0 20px rgba(255,200,0,0.6);
+  display: block;
+}
+.fx-crit {
+  font-size: 0.85rem;
+  color: #ff9900;
+  font-weight: bold;
+  letter-spacing: 0.1em;
+  display: block;
+  margin-bottom: 0.2rem;
+}
+.fx-taken-num {
+  font-size: 1.4rem;
+  font-weight: bold;
+  color: #ff5533;
+  text-shadow: 0 0 12px rgba(255,80,40,0.5);
+}
+.fx-dodge { font-size: 1rem; color: #88ccff; font-weight: bold; }
+.fx-miss  { font-size: 0.9rem; color: #666699; }
+
+/* 이펙트 트랜지션 */
+.dmg-pop-enter-active { transition: all 0.25s ease-out; }
+.dmg-pop-leave-active { transition: all 0.3s ease-in; }
+.dmg-pop-enter-from  { opacity: 0; transform: scale(0.5) translateY(20px); }
+.dmg-pop-leave-to    { opacity: 0; transform: scale(1.1) translateY(-10px); }
+
+/* 플레이어 존 */
+.player-battle-zone {
+  padding: 0.5rem 1.5rem 0.3rem;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.player-battle-info { flex: 1; }
+.pb-name {
+  font-size: 0.82rem;
+  color: #88aa66;
+  font-weight: bold;
+  display: block;
+  margin-bottom: 0.3rem;
+}
+.mp-row { margin-top: 0.3rem; }
+.turn-badge {
+  font-size: 0.72rem;
+  color: #443355;
+  white-space: nowrap;
+}
+
+/* 전투 버튼 */
+.battle-btn-row {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.6rem 1rem;
+  background: rgba(0,0,0,0.4);
+  border-top: 1px solid rgba(255,80,60,0.15);
+}
+.bbtn {
+  flex: 1;
   display: flex;
   flex-direction: column;
-}
-
-.btn-home {
-  margin-top: auto;
-  padding: 0.6rem;
-  background: transparent;
-  border: 1px solid #2a2040;
-  border-radius: 6px;
-  color: #8877aa;
-  font-family: inherit;
-  font-size: 0.82rem;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.7rem 0.3rem;
+  border: 1px solid;
+  border-radius: 8px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: all 0.12s;
+  font-size: 0.8rem;
 }
-.btn-home:hover {
-  border-color: #d4af37;
-  color: #d4af37;
+.bbtn:disabled { opacity: 0.35; cursor: not-allowed; }
+.bbtn-icon { font-size: 1.3rem; line-height: 1; }
+.bbtn-label { font-weight: bold; color: #ccc; }
+
+.bbtn.attack {
+  background: rgba(180,30,20,0.25);
+  border-color: rgba(220,60,40,0.5);
+}
+.bbtn.attack:not(:disabled):hover {
+  background: rgba(220,50,30,0.45);
+  border-color: #ff5533;
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(220,60,40,0.3);
+}
+.bbtn.skill {
+  background: rgba(80,40,160,0.25);
+  border-color: rgba(120,80,220,0.5);
+}
+.bbtn.skill:not(:disabled):hover {
+  background: rgba(100,60,200,0.4);
+  border-color: #9966ff;
+  transform: translateY(-2px);
+}
+.bbtn.item {
+  background: rgba(20,80,30,0.25);
+  border-color: rgba(40,140,60,0.5);
+}
+.bbtn.item:not(:disabled):hover {
+  background: rgba(30,110,50,0.4);
+  border-color: #44bb66;
+  transform: translateY(-2px);
+}
+.bbtn.flee {
+  background: rgba(20,30,80,0.25);
+  border-color: rgba(50,80,180,0.4);
+}
+.bbtn.flee:not(:disabled):hover {
+  background: rgba(30,50,120,0.4);
+  border-color: #5577cc;
+  transform: translateY(-2px);
 }
 
-/* ── 메시지 내 하이라이트 ──────────────────── */
-:deep(.hl-hp)     { color: #55cc88; font-weight: bold; }
-:deep(.hl-crit)   { color: #ffcc00; font-weight: bold; }
-:deep(.hl-dmg)    { color: #ff7766; }
-:deep(.hl-status) { color: #cc88ff; }
-:deep(.hl-epic)   { color: #ffaa00; font-weight: bold; text-shadow: 0 0 8px rgba(255,170,0,0.5); }
-:deep(.hl-error)  { color: #555; font-size: 0.8rem; opacity: 0.4; }
+/* 전투 로그 */
+.battle-log {
+  flex: 0 0 auto;
+  max-height: 80px;
+  overflow-y: auto;
+  padding: 0.4rem 1rem;
+  background: rgba(0,0,0,0.5);
+  border-top: 1px solid rgba(255,255,255,0.04);
+}
+.blog-line {
+  font-size: 0.75rem;
+  color: #776699;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.blog-line:last-child { color: #9988bb; }
+
+/* 전투 화면 슬라이드 트랜지션 */
+.battle-slide-enter-active,
+.battle-slide-leave-active {
+  transition: all 0.3s ease;
+}
+.battle-slide-enter-from {
+  opacity: 0;
+  transform: translateY(30px);
+}
+.battle-slide-leave-to {
+  opacity: 0;
+  transform: translateY(-20px);
+}
+
+/* ══════════════════════════════════════════
+   탐험 화면
+══════════════════════════════════════════ */
+.explore-screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* GM 채팅 */
+.gm-chat {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1.2rem 1.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+.gm-chat::-webkit-scrollbar { width: 5px; }
+.gm-chat::-webkit-scrollbar-thumb { background: #1e1830; border-radius: 3px; }
+
+.chat-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  max-width: 90%;
+}
+.chat-msg.user { align-self: flex-end; align-items: flex-end; }
+.chat-msg.gm   { align-self: flex-start; }
+
+.chat-label {
+  font-size: 0.7rem;
+  color: #5544aa;
+  font-weight: bold;
+}
+.user-lbl { color: #5566aa; }
+
+.chat-body {
+  background: #0e0d1c;
+  border: 1px solid #1a1735;
+  border-radius: 8px;
+  padding: 0.65rem 0.9rem;
+  font-size: 0.88rem;
+  line-height: 1.7;
+  color: #c0b0e8;
+}
+.chat-msg.user .chat-body {
+  background: #111828;
+  border-color: #1e2e50;
+  color: #8899cc;
+}
+.typing { color: #5544aa; animation: blink 0.9s infinite; }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+
+/* 액션바 */
+.action-bar {
+  padding: 0.7rem 1rem;
+  background: #09090f;
+  border-top: 1px solid #12102a;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.action-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.9rem;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-weight: bold;
+  cursor: pointer;
+  transition: all 0.12s;
+  border: 1px solid;
+}
+.action-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* 탐험 버튼 — 특별히 강조 */
+.explore-btn {
+  background: linear-gradient(135deg, rgba(180,60,20,0.3), rgba(140,30,10,0.4));
+  border-color: rgba(220,80,40,0.6);
+  color: #ff9977;
+  font-size: 0.9rem;
+  padding: 0.6rem 1.2rem;
+}
+.explore-btn:not(:disabled):hover {
+  background: linear-gradient(135deg, rgba(220,70,30,0.5), rgba(180,40,20,0.6));
+  border-color: #ff6644;
+  transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgba(220,80,40,0.25);
+}
+
+/* 일반 선택지 버튼 */
+.choice-btn {
+  background: #0e0d1c;
+  border-color: #211f40;
+  color: #aaa0cc;
+}
+.choice-btn:hover {
+  background: #161430;
+  border-color: #4433aa;
+  color: #ccc0ee;
+  transform: translateY(-1px);
+}
+.choice-num {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  background: #221f50;
+  border-radius: 50%;
+  font-size: 0.68rem;
+  color: #7766cc;
+  flex-shrink: 0;
+}
+.loading-hint {
+  font-size: 0.78rem;
+  color: #332255;
+  font-style: italic;
+}
+
+/* ══════════════════════════════════════════
+   사이드 패널
+══════════════════════════════════════════ */
+.side-panel {
+  width: 210px;
+  min-width: 210px;
+  background: #08080f;
+  border-left: 1px solid #12102a;
+  padding: 0.9rem 0.8rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+.home-btn {
+  margin-top: auto;
+  padding: 0.45rem;
+  background: #0e0d1c;
+  border: 1px solid #1a1835;
+  border-radius: 5px;
+  color: #443366;
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: all 0.12s;
+  text-align: center;
+}
+.home-btn:hover { background: #161430; color: #7755cc; }
+
+/* ── 하이라이트 ─────────────────────────── */
+:deep(.hl-hp)   { color: #44dd88; font-weight: bold; }
+:deep(.hl-crit) { color: #ff9900; font-weight: bold; }
+:deep(.hl-dmg)  { color: #ff6644; font-weight: bold; }
+:deep(.hl-win)  { color: #ffdd44; font-weight: bold; }
+
+/* ── 게임 오버 오버레이 ────────────────────────── */
+.gameover-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.85);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+}
+.gameover-box {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.8rem;
+}
+.gameover-skull {
+  font-size: 4rem;
+  animation: skull-pulse 0.8s infinite alternate;
+}
+@keyframes skull-pulse {
+  from { transform: scale(1);    opacity: 0.8; }
+  to   { transform: scale(1.08); opacity: 1;   }
+}
+.gameover-title {
+  font-size: 3rem;
+  font-weight: 900;
+  color: #cc1100;
+  letter-spacing: 0.15em;
+  text-shadow: 0 0 30px rgba(200,20,0,0.6);
+}
+.gameover-sub {
+  font-size: 1.1rem;
+  color: #aa8888;
+}
+.gameover-hint {
+  font-size: 0.8rem;
+  color: #554444;
+  margin-top: 0.5rem;
+}
+.gameover-bar-wrap {
+  width: 200px;
+  height: 4px;
+  background: #221111;
+  border-radius: 2px;
+  overflow: hidden;
+  margin-top: 0.3rem;
+}
+.gameover-bar {
+  height: 100%;
+  background: #cc2200;
+  border-radius: 2px;
+  transition: width 0.1s linear;
+}
+
+/* 게임 오버 트랜지션 */
+.gameover-fade-enter-active { transition: opacity 0.4s ease; }
+.gameover-fade-leave-active { transition: opacity 0.3s ease; }
+.gameover-fade-enter-from, .gameover-fade-leave-to { opacity: 0; }
 </style>

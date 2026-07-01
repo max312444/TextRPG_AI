@@ -384,3 +384,69 @@ async def upgrade_skill(
         "gold_spent":  gold_cost if cost_type == "gold" else 0,
         "message":     f"'{ps['name']}' Lv.{new_level}로 강화되었습니다!",
     }
+
+
+# ============================================================
+# 8. 전체 직업 스킬 목록 (보유 + 잠긴 스킬)
+# ============================================================
+
+async def get_all_job_skills(player_id: int) -> dict:
+    """
+    해당 직업의 모든 스킬(보유 + 아직 잠긴)을 반환.
+    스킬 창 UI에서 목표 스킬을 미리 확인할 수 있도록 한다.
+    """
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        player = await conn.fetchrow(
+            "SELECT job_key, job_tier, level FROM players WHERE id = $1", player_id
+        )
+        if not player:
+            return {"owned": [], "locked": []}
+
+        rows = await conn.fetch("""
+            SELECT sd.skill_key, sd.name, sd.description, sd.skill_type,
+                   sd.unlock_tier, sd.unlock_level, sd.max_level,
+                   sd.mp_cost, sd.effect_type, sd.effect_value,
+                   sd.atk_pct, sd.def_pct, sd.agi_pct, sd.spd_pct, sd.hp_pct, sd.mp_pct,
+                   ps.skill_level
+            FROM skill_definitions sd
+            LEFT JOIN player_skills ps
+              ON ps.skill_key = sd.skill_key AND ps.player_id = $1
+            WHERE sd.job_key = $2
+            ORDER BY sd.unlock_tier, sd.unlock_level, sd.skill_type DESC
+        """, player_id, player["job_key"])
+
+    owned  = []
+    locked = []
+    for r in rows:
+        skill = {
+            "skill_key":    r["skill_key"],
+            "name":         r["name"],
+            "description":  r["description"],
+            "skill_type":   r["skill_type"],
+            "unlock_tier":  r["unlock_tier"],
+            "unlock_level": r["unlock_level"],
+            "max_level":    r["max_level"],
+            "mp_cost":      r["mp_cost"],
+            "effect_type":  r["effect_type"],
+            "effect_value": r["effect_value"],
+        }
+        if r["skill_level"] is not None:
+            skill["skill_level"] = r["skill_level"]
+            if r["skill_type"] == "passive":
+                lvl = r["skill_level"]
+                skill["passive_bonus"] = {
+                    "atk_pct": round(r["atk_pct"] * lvl * 100, 1),
+                    "def_pct": round(r["def_pct"] * lvl * 100, 1),
+                    "agi_pct": round(r["agi_pct"] * lvl * 100, 1),
+                    "spd_pct": round(r["spd_pct"] * lvl * 100, 1),
+                    "hp_pct":  round(r["hp_pct"]  * lvl * 100, 1),
+                    "mp_pct":  round(r["mp_pct"]  * lvl * 100, 1),
+                }
+            else:
+                skill["active_effect"] = round(r["effect_value"] + 0.15 * (r["skill_level"] - 1), 2)
+            owned.append(skill)
+        else:
+            locked.append(skill)
+
+    return {"owned": owned, "locked": locked}

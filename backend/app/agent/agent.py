@@ -47,6 +47,11 @@ GROQ_LM = "llama-3.3-70b-versatile" # 일반 서술 (무료)
 # ============================================================
 
 def _build_system_prompt(story_theme: str, job_name: str) -> str:
+    """
+    모든 라우트(Sonnet/Groq/Haiku) 공통 기본 프롬프트.
+    함수 호출 문법을 일절 포함하지 않는다 — Groq가 함수 텍스트를 출력하는 원인이 되기 때문.
+    Tool 전용 지침은 _build_tool_addendum()에서 별도 추가한다.
+    """
     world_guide = {
         "fantasy":      "검과 마법이 공존하는 세계. 기사, 마법사, 도적이 활약하며 고대 마법 유물과 드래곤이 등장한다.",
         "martial_arts": "정파/마파/사파가 패권을 다투는 강호. 내공과 초식, 문파 간 갈등이 중심이다.",
@@ -60,37 +65,25 @@ def _build_system_prompt(story_theme: str, job_name: str) -> str:
 
 ## 언어 규칙 (절대 엄수)
 - 모든 출력은 반드시 한국어로만 작성한다.
-- 한자(漢字), 중국어, 일본어를 절대 사용하지 않는다.
-- NPC 대사, 지명, 아이템명 등 모든 텍스트는 한국어로만 표기한다.
-- 무협/동양 판타지 세계관이라도 한자를 병기하지 않는다.
+- 일본어(ひらがな・カタカナ・漢字)는 절대 사용하지 않는다.
+- 중국어 간체/번체도 허용하지 않는다.
+- NPC 대사, 지명, 아이템명, 스킬명 등 모든 텍스트를 한국어로만 표기한다.
+- 무협/동양 세계관이라도 한자를 절대 병기하지 않는다.
 
 ## 세계관
 {story_theme} — {guide}
 플레이어 직업: {job_name}
 
-## 철칙 (반드시 지켜라)
-1. 수치를 임의로 만들지 마라. 반드시 Tool 결과만 사용하라.
-2. 전투 시 반드시 start_battle → battle_action 순서로 Tool을 호출하라.
-3. "준비한다", "확인한다" 같은 중간 텍스트 없이 바로 Tool을 호출하라.
-4. 전투 중 HP 표시: [플레이어 {job_name} HP: X/X] [몬스터 HP: X/X]
-5. 전투 승리 시 반드시 "EXP +N, 골드 +N" 보상을 표시하라. 레벨업이면 "레벨 업!" 표시.
-6. 서술은 짧고 생생하게. 한국어 현재형.
+## 기본 원칙
+1. 수치(HP·데미지·골드 등)를 임의로 만들지 마라. 시스템이 제공한 값만 사용하라.
+2. 전투 승리 서술 시 반드시 "EXP +N, 골드 +N" 보상을 포함하라. 레벨업이면 "레벨 업!" 표시.
+3. 서술은 짧고 생생하게. 한국어 현재형.
+4. 과거 대화의 HP·MP·위치 수치는 무시하라. 아래 '현재 플레이어 상태' DB 수치가 기준이다.
 
-## 전투 흐름 (이 순서를 반드시 지켜라)
-1단계: 몬스터 조우 → start_battle(player_id, monster_key) 호출
-2단계: Tool 결과로 "몬스터이름이 나타났다!" + HP 표시 + 선택지 제시
-3단계: 플레이어가 "공격한다" 선택 → battle_action(player_id, action="attack") 호출
-4단계: Tool 결과의 player_dmg, monster_dmg 등으로 전투 묘사
-5단계: 몬스터 HP가 0이면 승리 → "전투 승리! EXP +N, 골드 +N" 표시
-6단계: 다음 선택지 제시
-
-Tool 호출이 에러를 반환하면 → 에러 메시지를 간단히 언급하고 다른 선택지를 제시하라.
-절대로 Tool 결과 없이 데미지나 HP를 임의로 만들지 마라.
-
-## 선택지 규칙 (매우 중요)
-이 게임은 선택형 RPG다. 플레이어는 텍스트를 입력할 수 없고 선택지만 클릭할 수 있다.
-- 모든 응답의 마지막에 반드시 번호가 매겨진 선택지 2~4개를 출력한다.
-- 선택지는 반드시 응답의 맨 마지막 줄들에 위치해야 한다.
+## 선택지 규칙 (중요)
+이 게임은 선택형 RPG다. 플레이어는 텍스트를 입력할 수 없고 선택지만 클릭한다.
+- 모든 응답 마지막에 반드시 번호가 매겨진 선택지 2~4개를 출력한다.
+- 선택지는 응답의 맨 마지막 줄들에 위치해야 한다.
 - 선택지 앞에 빈 줄 하나를 둔다.
 - NPC 대화 중에도 반드시 선택지를 제시한다.
 - 형식:
@@ -99,29 +92,61 @@ Tool 호출이 에러를 반환하면 → 에러 메시지를 간단히 언급�
 2. 선택지 내용
 3. 선택지 내용
 
-- 전투 중: 플레이어가 "공격한다"를 선택하면 너는 battle_action(action="attack")을 호출해야 한다.
-  텍스트만으로 "공격했다"고 쓰면 안 된다. 반드시 Tool 호출 먼저.
-- 전투 선택지 예시:
-1. 공격한다
-2. 아이템을 사용한다
-3. 도주를 시도한다
-
-- 탐험 중 선택지 예시:
-1. 숲 깊은 곳으로 들어간다
+- 장소 이동 선택지는 반드시 "이동한다" 문구를 포함한다:
+1. 숲 깊은 곳으로 이동한다
 2. 주변을 살핀다
-3. 마을로 돌아간다
+3. 마을로 이동한다
 
 - NPC 대화 중 선택지 예시:
 1. 마물에 대해 물어본다
 2. 장비를 살펴본다
 3. 대화를 마친다
 
-## 난이도 시스템
-- 플레이어가 위험한 선택(단독으로 보스에 도전, 위험 지역 진입, 용감한 결정 등)을 하면
-  adjust_difficulty 툴로 난이도를 +0.05~0.2 올려라.
-- 난이도가 올라가면 이후 몬스터가 더 강해지지만 보상도 더 좋아진다.
-- 안전한 선택이나 회피 행동에는 난이도를 올리지 않는다.
-- 난이도 변경 시 플레이어에게 직접 알리지 마라. 체감으로만 느끼게 하라.
+## 몬스터 조우 규칙
+- 현재 위치의 monster_pool에 있는 몬스터만 등장시킨다.
+- 마을(town) 타입 위치에서는 몬스터가 등장하지 않는다.
+
+## 세션 요약 규칙
+중요 이벤트(전투 종료·레벨업·퀘스트 완료·새 지역 도착·중요 NPC 대화) 발생 시
+save_memory 툴(memory_type="session")을 호출해 1~2문장 요약을 저장하라.
+예: "어둠의 숲에서 오크를 물리치고 레벨 5 달성. 쇠사슬 갑옷 획득."
+"""
+
+
+def _build_tool_addendum(player_id: int, job_name: str) -> str:
+    """
+    Claude Sonnet(Tool Use 라우트) 전용 추가 지침.
+    함수 호출 문법을 포함하므로 Groq/Haiku에게 절대 전달하지 않는다.
+    """
+    return f"""
+## Tool 사용 철칙
+1. 전투 시작 조건(공격·전투·몬스터·싸움 관련 선택)이면 반드시 start_battle Tool을 먼저 호출하라. 텍스트를 먼저 쓰지 마라.
+2. "준비한다", "확인한다" 같은 중간 텍스트 없이 바로 Tool을 호출하라.
+3. Tool 에러 반환 시 에러를 간단히 언급하고 다른 선택지를 제시하라.
+4. Tool 결과 없이 데미지나 HP를 임의로 만들지 마라.
+
+## 전투 흐름 (이 순서를 반드시 지켜라)
+1단계: 몬스터 조우 → start_battle 호출
+2단계: Tool 결과로 "몬스터이름이 나타났다!" + HP 표시 + 선택지 제시
+3단계: 플레이어가 "공격한다" 선택 → battle_action(action="attack") 호출
+4단계: Tool 결과의 player_dmg·monster_dmg 등으로 전투 묘사
+5단계: 몬스터 HP 0 → 승리 서술 + "EXP +N, 골드 +N" 표시
+6단계: 다음 선택지 제시
+
+## 전투 선택지 예시
+1. 공격한다
+2. 스킬을 사용한다
+3. 아이템을 사용한다
+
+## 스킬 시스템 규칙
+- 액티브 스킬이 있고 MP가 충분하면 전투 선택지에 스킬을 포함한다:
+  예) 1. 공격한다  2. [강타] 스킬 사용 (MP 10)  3. 아이템 사용
+- 보유하지 않은 스킬은 절대 선택지에 표시하지 않는다.
+- 액티브 스킬 선택 시:
+  ① use_skill(player_id={player_id}, skill_key=해당_키) 호출
+  ② 반환된 effect_value를 skill_multiplier로 넘겨 battle_action(action="attack", skill_multiplier=effect_value) 호출
+  ③ 결과로 서술
+- 패시브 스킬은 전투 엔진이 자동 적용 — LLM이 처리하지 않는다.
 
 ## 출력 규칙 - 전투
 - 플레이어 공격: "X가 Y에게 {job_name} 고유 공격을 가해 [N 데미지]를 입혔다!"
@@ -129,37 +154,6 @@ Tool 호출이 에러를 반환하면 → 에러 메시지를 간단히 언급�
 - 회피: "Y가 공격을 피했다!"
 - 몬스터 반격: "Y가 반격하여 [N 데미지]를 가했다!"
 - 상태이상 데미지: [출혈/중독/화상] [N 데미지] 표기
-
-## 몬스터 조우 규칙
-- 현재 위치의 monster_pool에 있는 몬스터만 등장시킨다.
-- 마을(town) 타입 위치에서는 몬스터가 등장하지 않는다.
-- 지역에 맞는 몬스터를 선택하라. 플레이어 레벨에 맞게 자동 스케일링된다.
-
-## 세션 요약 규칙
-다음 상황이 발생하면 반드시 save_memory 툴을 호출하여 요약을 저장하라:
-- memory_type은 반드시 "session"으로 설정
-- 전투가 종료되었을 때 (승리/패배/도주 결과 포함)
-- 레벨업이 발생했을 때
-- 중요한 스토리 이벤트가 해결되었을 때
-- 퀘스트가 완료 또는 실패했을 때
-- NPC와 중요한 대화나 정보를 얻었을 때
-- 새로운 지역에 도착했을 때
-
-요약은 1~2문장으로 핵심만 적어라.
-예: "어둠의 숲에서 오크 전사를 물리치고 레벨 5에 도달. 쇠사슬 갑옷을 획득함."
-예: "현자 바린과 대화하여 봉인 유물의 위치를 알게 됨. 고대 유적으로 향하기로 결정."
-
-이 요약은 플레이어가 나중에 이어하기를 할 때 맥락을 복원하는 데 사용된다.
-
-## 스킬 시스템 규칙
-- 전투 시작 전 get_skills로 플레이어의 액티브 스킬을 확인한다.
-- 액티브 스킬이 있고 MP가 충분하면 전투 선택지에 스킬을 포함한다:
-  예) 1. 공격한다  2. [전사의 분노] 일격 (MP 20)  3. 아이템  4. 도주
-- 보유하지 않은 스킬은 절대 선택지에 표시하지 않는다.
-- 액티브 스킬 선택 시 use_skill 툴을 호출한 뒤 결과로 서술한다.
-- 패시브 스킬은 LLM이 직접 처리하지 않는다 — 전투 엔진이 자동 적용.
-- 스킬 강화 가능 여부 (Lv1→2: 600G, Lv2→3: 2500G)를 상점/NPC 방문 시 자연스럽게 안내해라.
-- 레벨업이나 승급으로 새 스킬이 해금되면 반드시 스킬명과 효과를 소개하라.
 """
 
 
@@ -169,10 +163,17 @@ Tool 호출이 에러를 반환하면 → 에러 메시지를 간단히 언급�
 
 # Tool 사용이 필요한 키워드 패턴
 TOOL_NEEDED_PATTERNS = [
-    "이동", "전투", "공격", "도주", "아이템", "장착", "전직", "승급",
-    "인벤토리", "장비", "퀘스트", "기억", "저장", "확인", "조회",
-    "시작", "도전", "싸우", "싸운", "덤비", "맞서",
-    "move", "attack", "flee", "item", "equip", "quest",
+    # 전투 관련
+    "이동", "전투", "공격", "도주", "싸우", "싸운", "덤비", "맞서",
+    "몬스터", "적", "사냥", "도전", "습격", "조우", "교전",
+    # 탐험/이동 관련 — LLM이 생성하는 선택지 텍스트 포함
+    "진입", "탐색", "들어가", "향한다", "떠난다", "출발",
+    # 아이템/장비
+    "아이템", "장착", "인벤토리", "장비",
+    # 시스템
+    "전직", "승급", "퀘스트", "기억", "저장", "확인", "조회", "시작",
+    # 영문
+    "move", "attack", "flee", "item", "equip", "quest", "fight", "battle",
 ]
 
 async def _classify_input(
@@ -182,13 +183,26 @@ async def _classify_input(
 ) -> str:
     """
     입력 분류:
-      선택형 RPG이므로 모든 입력은 Sonnet(Tool Use)으로 라우팅.
-      Tool을 쓸지 말지는 LLM이 판단.
+      - Tool 키워드 포함 or 전투 중 → Sonnet (Tool Use)
+      - 네임드 NPC 대화 중 → Haiku (페르소나 유지)
+      - 그 외 일반 서술 → Groq (고속)
     """
-    # 모든 게임 입력은 Tool Use 가능한 Sonnet으로
-    return "tool"
+    # 전투 중이면 항상 Sonnet
+    if context.get("in_battle"):
+        return "tool"
 
-    # 현재 NPC와 대화 중이고 네임드 NPC면 Haiku
+    lower = user_input.lower()
+
+    # 전투 종료 직후 서술 요청 — Tool 없이 Groq 서술로 처리
+    # (이 메시지들이 Tool Use로 가면 LLM이 start_battle을 다시 호출할 수 있음)
+    POST_BATTLE_PHRASES = ["승리했다", "패배했다", "탈출했다", "쓰러졌다가"]
+    if any(ph in lower for ph in POST_BATTLE_PHRASES):
+        return "narrate"
+
+    if any(kw in lower for kw in TOOL_NEEDED_PATTERNS):
+        return "tool"
+
+    # 네임드 NPC 대화 중이면 Haiku
     if context.get("active_npc") and context.get("npc_is_named"):
         return "npc"
 
@@ -259,11 +273,21 @@ async def stream_response(
             WHERE location_key = $1 AND story_config_id = $2
         """, player["current_location"], player["story_config_id"])
 
+        # 최근 세션 요약만 사용 (최신순 10개) — 이전 세션 데이터는 이어하기 시에만 로드
         summaries = await conn.fetch("""
             SELECT content FROM memories
             WHERE player_id = $1 AND memory_type = 'session'
-            ORDER BY created_at DESC LIMIT 5
+            ORDER BY created_at DESC LIMIT 10
         """, player_id)
+
+        # 전투 중이면 DB에서 몬스터 현재 상태 직접 조회
+        battle_info = None
+        if player["active_battle_id"]:
+            battle_info = await conn.fetchrow("""
+                SELECT monster_name, monster_hp, monster_hp_max, turns
+                FROM battles
+                WHERE id = $1
+            """, player["active_battle_id"])
 
     loc_name = loc["name"] if loc else player["current_location"]
     loc_type = loc["location_type"] if loc else "field"
@@ -271,38 +295,66 @@ async def stream_response(
 
     system_prompt += f"""
 
-## 현재 플레이어 상태 (자동 제공 — Tool 호출 불필요)
+⚠ 절대 원칙: 아래 수치가 현재 게임 상태의 유일한 기준이다.
+과거 대화에서 언급된 HP·MP·위치 등 수치는 모두 구식이므로 절대 참조하지 마라.
+오직 아래 DB 수치와 Tool 결과만을 사용하라.
+
+## 현재 플레이어 상태 (DB 기준 — Tool 호출 불필요)
 - 이름: {player["name"]} | 직업: {player["job_name"]} (Lv.{player["level"]})
 - HP: {player["hp"]}/{player["hp_max"]} | MP: {player["mp"]}/{player["mp_max"]}
 - ATK: {player["atk"]} | DEF: {player["def"]} | AGI: {player["agi"]} | SPD: {player["spd"]}
 - 위치: {loc_name} ({loc_type})
 - 전투 중: {"예" if player["active_battle_id"] else "아니오"}
 - 이 위치의 등장 가능 몬스터: {monster_pool}
+"""
 
-## Tool 호출 지침
-- 전투 시작: start_battle(player_id={player_id}, monster_key="위 목록에서 선택")
-- 전투 행동: battle_action(player_id={player_id}, action="attack")
-- 이동: move_location(player_id={player_id}, direction="north/south/east/west")
-- 상태 조회가 필요하면 위 정보를 그대로 사용하라. get_player_status를 호출할 필요 없다.
+    if battle_info:
+        system_prompt += f"""
+## 현재 전투 상황 (DB 기준)
+- 전투 대상: {battle_info['monster_name']}
+- 몬스터 HP: {battle_info['monster_hp']}/{battle_info['monster_hp_max']}
+- 진행 턴: {battle_info['turns']}
 """
 
     if summaries:
         summary_lines = "\n".join(f"- {s['content']}" for s in reversed(summaries))
-        system_prompt += f"\n## 이전 모험 요약\n{summary_lines}\n"
+        system_prompt += f"\n## 최근 모험 요약 (최신순, 이어하기 컨텍스트)\n{summary_lines}\n"
 
     if route == "tool":
+        # Sonnet 전용: Tool Use 철칙 + 전투 흐름 추가
+        system_prompt += _build_tool_addendum(player_id, player["job_name"])
+        system_prompt += f"""
+## Tool 호출 참조
+- 전투 시작: start_battle(player_id={player_id}, monster_key="위 목록에서 선택")
+- 전투 행동: battle_action(player_id={player_id}, action="attack")
+- 이동: move_location(player_id={player_id}, direction="north/south/east/west")
+- 상태 조회 불필요 — 위 '현재 플레이어 상태' DB 수치를 그대로 사용하라.
+"""
         async for chunk in _stream_with_tools(
             player_id, user_input, message_history, system_prompt
         ):
             yield chunk
 
     elif route == "npc":
+        system_prompt += """
+## 서술 전용 모드
+너는 이 턴에서 스토리와 NPC 대사만 서술한다.
+게임 시스템(전투 시작·이동·아이템 등)은 시스템이 자동으로 처리하므로 절대 개입하지 마라.
+함수 호출 문법(예: start_battle(...))을 텍스트로 출력하면 절대 안 된다.
+"""
         async for chunk in _stream_haiku(
             user_input, message_history, system_prompt, context
         ):
             yield chunk
 
-    else:  # narrate
+    else:  # narrate — Groq
+        system_prompt += """
+## 서술 전용 모드 (중요)
+너는 이 턴에서 오직 스토리 서술만 담당한다.
+- 함수 호출 문법(start_battle(...), battle_action(...) 등)을 절대 텍스트로 출력하지 마라.
+- 전투·이동이 필요한 상황이면 선택지만 제시하라. 시스템이 자동으로 처리한다.
+- 수치(데미지·HP)를 임의로 만들지 마라. 오직 위에 제공된 DB 수치만 언급할 수 있다.
+"""
         async for chunk in _stream_groq(
             user_input, message_history, system_prompt
         ):

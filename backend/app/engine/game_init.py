@@ -431,6 +431,7 @@ async def _give_start_equipment(player_id: int, story_config_id: int, job_key: s
     total_def = 0
     total_agi = 0
     total_spd = 0
+    total_hp  = 0
     total_mp  = 0
 
     async with pool.acquire() as conn:
@@ -439,31 +440,34 @@ async def _give_start_equipment(player_id: int, story_config_id: int, job_key: s
             def_b = item.get("def_bonus", 0)
             agi_b = item.get("agi_bonus", 0)
             spd_b = item.get("spd_bonus", 0)
-            mp_b  = item.get("mp_bonus", 0)
+            hp_b  = item.get("hp_bonus",  0)
+            mp_b  = item.get("mp_bonus",  0)
 
             await conn.execute("""
                 INSERT INTO inventory (
                     player_id, item_key, item_name, item_type, slot,
                     quantity, is_equipped, equip_index,
-                    atk_bonus, def_bonus, agi_bonus, spd_bonus, mp_bonus
-                ) VALUES ($1, $2, $3, 'equipment', $4, 1, TRUE, 0, $5, $6, $7, $8, $9)
+                    atk_bonus, def_bonus, agi_bonus, spd_bonus, hp_bonus, mp_bonus
+                ) VALUES ($1, $2, $3, 'equipment', $4, 1, TRUE, 0, $5, $6, $7, $8, $9, $10)
             """,
                 player_id, item["item_key"], item["name"], slot,
-                atk_b, def_b, agi_b, spd_b, mp_b,
+                atk_b, def_b, agi_b, spd_b, hp_b, mp_b,
             )
 
             total_atk += atk_b
             total_def += def_b
             total_agi += agi_b
             total_spd += spd_b
+            total_hp  += hp_b
             total_mp  += mp_b
 
         await conn.execute("""
             UPDATE players
             SET atk = atk + $1, def = def + $2, agi = agi + $3,
-                spd = spd + $4, mp_max = mp_max + $5, mp = mp + $5
-            WHERE id = $6
-        """, total_atk, total_def, total_agi, total_spd, total_mp, player_id)
+                spd = spd + $4, hp_max = hp_max + $5, hp = hp + $5,
+                mp_max = mp_max + $6, mp = mp + $6
+            WHERE id = $7
+        """, total_atk, total_def, total_agi, total_spd, total_hp, total_mp, player_id)
 
 
 # ============================================================

@@ -144,6 +144,9 @@ class UpdateQuestRequest(BaseModel):
 # 공통 응답
 # ============================================================
 
+class ExploreRequest(BaseModel):
+    player_id: int
+
 class SuccessResponse(BaseModel):
     success: bool = True
     message: str  = "OK"
