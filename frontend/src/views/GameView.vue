@@ -11,7 +11,11 @@
         <div class="monster-zone">
           <div class="monster-card">
             <div class="monster-portrait">
-              <span class="monster-emoji">{{ monsterEmoji }}</span>
+              <PixelSprite
+                :sprite-key="monsterSpriteKey"
+                :size="80"
+                :animated="true"
+              />
             </div>
             <div class="monster-info">
               <div class="monster-name">{{ store.currentBattle.monster_name }}</div>
@@ -28,7 +32,22 @@
         </div>
 
         <!-- 전투 이펙트 영역 -->
-        <div class="battle-fx-zone">
+        <div class="battle-fx-zone" style="position:relative">
+          <!-- 배경 스프라이트 (반투명 워터마크) -->
+          <PixelSprite
+            v-if="store.currentBattle"
+            :sprite-key="monsterSpriteKey"
+            :size="180"
+            :animated="false"
+            :extra-style="{
+              position: 'absolute',
+              top: '50%',
+              left: '50%',
+              transform: 'translate(-50%, -50%)',
+              opacity: '0.07',
+              pointerEvents: 'none',
+            }"
+          />
           <transition name="dmg-pop" mode="out-in">
             <div class="battle-fx" :key="fxKey" v-if="store.lastTurnResult">
               <div class="fx-dealt" v-if="store.lastTurnResult.player_dmg > 0">
@@ -184,6 +203,8 @@ import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useGameStore } from '../stores/game.js'
 import PlayerStatus from '../components/PlayerStatus.vue'
+import PixelSprite from '../components/PixelSprite.vue'
+import { resolveSprite } from '../assets/sprites.js'
 
 const router     = useRouter()
 const store      = useGameStore()
@@ -211,6 +232,11 @@ const playerMpPct = computed(() =>
   store.player && store.player.mp_max > 0
     ? Math.max(0, Math.min(100, (store.player.mp / store.player.mp_max) * 100))
     : 0
+)
+
+// 몬스터 스프라이트 키
+const monsterSpriteKey = computed(() =>
+  resolveSprite(store.currentBattle?.monster_key ?? '')
 )
 
 // 몬스터 이모지 (이름 기반 간단 매핑)
@@ -364,16 +390,16 @@ function formatMsg(text) {
   padding: 0.9rem 1.2rem;
 }
 .monster-portrait {
-  width: 64px;
-  height: 64px;
-  background: rgba(255,80,60,0.08);
-  border: 1px solid rgba(255,80,60,0.25);
+  width: 88px;
+  height: 88px;
+  background: rgba(255,80,60,0.05);
+  border: 1px solid rgba(255,80,60,0.2);
   border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 2rem;
   flex-shrink: 0;
+  overflow: hidden;
 }
 .monster-info { flex: 1; }
 .monster-name {

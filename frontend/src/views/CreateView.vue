@@ -30,26 +30,61 @@
         />
       </section>
 
-      <!-- 직업 선택 -->
-      <section class="section" v-if="availableJobs.length">
-        <label>직업 선택 <small>(비워두면 가챠)</small></label>
-        <div class="job-grid">
+      <!-- 직업 선택 (무협은 팩션별 그룹) -->
+      <section class="section" v-if="form.story_config_id">
+        <label>문파 / 직업 선택 <small>(비워두면 가챠)</small></label>
+
+        <!-- 무협: 팩션 그룹 UI -->
+        <template v-if="form.story_config_id === 2">
+          <div
+            v-for="group in MARTIAL_FACTION_JOBS"
+            :key="group.faction"
+            class="faction-group"
+            :class="group.cls"
+          >
+            <div class="faction-label">{{ group.label }}</div>
+            <div class="job-grid">
+              <button
+                v-for="j in group.jobs" :key="j.key"
+                class="job-btn"
+                :class="{ active: form.job_key === j.key, [group.cls]: true }"
+                @click="form.job_key = j.key"
+              >
+                {{ j.name }}
+                <span class="job-hint" v-if="j.hint">{{ j.hint }}</span>
+              </button>
+            </div>
+          </div>
+          <!-- 가챠 (히든) -->
           <button
-            class="job-btn"
+            class="job-btn gacha-btn"
             :class="{ active: form.job_key === null }"
             @click="form.job_key = null"
           >
-            🎲 가챠 <span class="hint">(히든 직업 도전)</span>
+            🎲 가챠 <span class="hint">히든 문파 도전</span>
           </button>
-          <button
-            v-for="j in availableJobs" :key="j.key"
-            class="job-btn"
-            :class="{ active: form.job_key === j.key }"
-            @click="form.job_key = j.key"
-          >
-            {{ j.name }}
-          </button>
-        </div>
+        </template>
+
+        <!-- 판타지 / 동양 판타지: 기존 그리드 -->
+        <template v-else>
+          <div class="job-grid">
+            <button
+              class="job-btn"
+              :class="{ active: form.job_key === null }"
+              @click="form.job_key = null"
+            >
+              🎲 가챠 <span class="hint">(히든 직업 도전)</span>
+            </button>
+            <button
+              v-for="j in availableJobs" :key="j.key"
+              class="job-btn"
+              :class="{ active: form.job_key === j.key }"
+              @click="form.job_key = j.key"
+            >
+              {{ j.name }}
+            </button>
+          </div>
+        </template>
       </section>
 
       <!-- 생성 버튼 -->
@@ -85,9 +120,9 @@ const form = ref({
   job_key:         null,
 })
 
-// 세계관별 기본 직업 목록 (직접 선택 가능한 일반 직업만)
+// 판타지 / 동양판타지 직업 목록
 const STORY_JOBS = {
-  1: [  // 판타지
+  1: [
     { key: 'warrior',  name: '전사' },
     { key: 'mage',     name: '마법사' },
     { key: 'rogue',    name: '도적' },
@@ -95,15 +130,7 @@ const STORY_JOBS = {
     { key: 'knight',   name: '기사' },
     { key: 'archer',   name: '궁수' },
   ],
-  2: [  // 무협
-    { key: 'swordsman', name: '검수' },
-    { key: 'monk',      name: '무승' },
-    { key: 'assassin',  name: '자객' },
-    { key: 'shaman_w',  name: '무당' },
-    { key: 'scholar',   name: '서생' },
-    { key: 'wanderer',  name: '낭인' },
-  ],
-  3: [  // 동양판타지
+  3: [
     { key: 'exorcist',      name: '퇴마사' },
     { key: 'beast_tamer',   name: '어수사' },
     { key: 'spirit_dancer', name: '무희' },
@@ -112,6 +139,41 @@ const STORY_JOBS = {
     { key: 'shadow_fox',    name: '화호' },
   ],
 }
+
+// 무협 전용: 팩션별 문파 그룹
+const MARTIAL_FACTION_JOBS = [
+  {
+    faction: '정파',
+    label:   '⚔ 정파 (正派)',
+    cls:     'jeongpa',
+    jobs: [
+      { key: 'swordsman', name: '화산파',  hint: '검법' },
+      { key: 'shaman_w',  name: '무당파',  hint: '내공·태극' },
+      { key: 'monk',      name: '소림파',  hint: '육체강화' },
+      { key: 'scholar',   name: '제갈세가', hint: '기문진법' },
+      { key: 'nangong',   name: '남궁세가', hint: '속도·검' },
+      { key: 'zhongnan',  name: '종남파',  hint: '균형 검법' },
+    ],
+  },
+  {
+    faction: '사파',
+    label:   '🗡 사파 (邪派)',
+    cls:     'sapa',
+    jobs: [
+      { key: 'assassin', name: '자객단', hint: '암습·치명' },
+      { key: 'wanderer', name: '낭인',   hint: '자유 강호' },
+      { key: 'gaebang',  name: '개방',   hint: '타격·생존' },
+    ],
+  },
+  {
+    faction: '마교',
+    label:   '🔥 마교 (魔敎)',
+    cls:     'magyo',
+    jobs: [
+      { key: 'cheonma', name: '천마교', hint: '마공·파괴' },
+    ],
+  },
+]
 
 const availableJobs = computed(() =>
   form.value.story_config_id ? (STORY_JOBS[form.value.story_config_id] || []) : []
@@ -219,6 +281,22 @@ h2 {
 .story-name { font-weight: bold; font-size: 0.95rem; }
 .story-desc { font-size: 0.7rem; opacity: 0.6; margin-top: 0.3rem; }
 
+/* 팩션 그룹 */
+.faction-group {
+  margin-bottom: 1rem;
+}
+.faction-label {
+  font-size: 0.8rem;
+  font-weight: bold;
+  margin-bottom: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 4px;
+  letter-spacing: 0.03em;
+}
+.faction-group.jeongpa .faction-label { color: #88aaff; background: rgba(100,150,255,0.08); border-left: 3px solid #88aaff; }
+.faction-group.sapa    .faction-label { color: #ffaa55; background: rgba(255,150,50,0.08);  border-left: 3px solid #ffaa55; }
+.faction-group.magyo   .faction-label { color: #ff6688; background: rgba(255,80,100,0.08);  border-left: 3px solid #ff6688; }
+
 .job-btn {
   padding: 0.6rem 0.5rem;
   background: #16111f;
@@ -229,13 +307,31 @@ h2 {
   font-family: inherit;
   font-size: 0.85rem;
   transition: all 0.15s;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
 }
-.job-btn:hover, .job-btn.active {
-  border-color: #7755cc;
-  background: #1a1530;
-  color: #d0c0ff;
+.job-btn:hover { background: #1a1530; }
+
+/* 팩션별 활성 색상 */
+.job-btn.jeongpa:hover, .job-btn.jeongpa.active { border-color: #88aaff; color: #aaccff; background: rgba(100,150,255,0.1); }
+.job-btn.sapa:hover,    .job-btn.sapa.active    { border-color: #ffaa55; color: #ffcc88; background: rgba(255,150,50,0.1); }
+.job-btn.magyo:hover,   .job-btn.magyo.active   { border-color: #ff6688; color: #ff99aa; background: rgba(255,80,100,0.1); }
+.job-btn.active:not(.jeongpa):not(.sapa):not(.magyo) { border-color: #7755cc; background: #1a1530; color: #d0c0ff; }
+
+.job-btn .job-hint { font-size: 0.68rem; opacity: 0.55; }
+.job-btn .hint     { font-size: 0.72rem; opacity: 0.5; }
+
+.gacha-btn {
+  width: 100%;
+  margin-top: 0.5rem;
+  padding: 0.7rem;
+  border-color: #d4af37;
+  color: #d4af37;
+  background: rgba(212,175,55,0.06);
 }
-.job-btn .hint { display: block; font-size: 0.72rem; opacity: 0.5; }
+.gacha-btn:hover, .gacha-btn.active { background: rgba(212,175,55,0.15); color: #ffdd66; }
 
 .text-input {
   width: 100%;

@@ -119,7 +119,8 @@ async def api_explore(req: ExploreRequest):
     pool = await get_pool()
     async with pool.acquire() as conn:
         player = await conn.fetchrow("""
-            SELECT p.id, p.story_config_id, p.current_location, p.active_battle_id
+            SELECT p.id, p.story_config_id, p.current_location, p.active_battle_id,
+                   p.job_key
             FROM players p WHERE p.id = $1
         """, req.player_id)
 
@@ -143,6 +144,13 @@ async def api_explore(req: ExploreRequest):
             WHERE location_key = $1 AND story_config_id = $2
         """, player["current_location"], player["story_config_id"])
 
+        # 플레이어 팩션 조회
+        job_def = await conn.fetchrow(
+            "SELECT faction FROM job_definitions WHERE job_key=$1 AND story_config_id=$2",
+            player["job_key"], player["story_config_id"]
+        )
+        player_faction = job_def["faction"] if job_def else "neutral"
+
     loc_type    = loc["location_type"]   if loc else "field"
     monster_pool = loc["monster_pool"]   if loc and loc["monster_pool"] else []
     if isinstance(monster_pool, str):
@@ -151,6 +159,29 @@ async def api_explore(req: ExploreRequest):
     # 마을에서는 전투 없음
     if loc_type == "town" or not monster_pool:
         return {"type": "safe", "message": "마을은 평화롭다. 모험을 떠나려면 필드로 이동하자."}
+
+    # 팩션 기반 몬스터 필터링 — 적대 팩션 + 영물/중립만 조우 가능
+    if player_faction not in ("neutral", "jobless"):
+        pool2 = await get_pool()
+        async with pool2.acquire() as conn2:
+            monster_factions = await conn2.fetch(
+                "SELECT monster_key, faction FROM monsters WHERE monster_key = ANY($1::text[]) AND story_config_id=$2",
+                monster_pool, player["story_config_id"]
+            )
+        faction_map = {r["monster_key"]: r["faction"] for r in monster_factions}
+
+        ENEMY_FACTIONS = {
+            "정파": {"사파", "마교"},
+            "사파": {"정파", "마교"},
+            "마교": {"정파", "사파"},
+        }
+        allowed = ENEMY_FACTIONS.get(player_faction, set())
+        filtered = [
+            mk for mk in monster_pool
+            if faction_map.get(mk, "neutral") in allowed | {"neutral", "영물"}
+        ]
+        if filtered:
+            monster_pool = filtered
 
     # 조우 확률 (던전 70%, 일반 필드 50%, 기타 40%)
     rates = {"dungeon": 0.70, "field": 0.50}
