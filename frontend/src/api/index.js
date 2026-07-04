@@ -88,7 +88,7 @@ export async function streamGameMessage(player_id, message, { onText, onTool, on
             onTool(parsed.tool, parsed.data)
           else if (parsed.type === 'done') {
             doneCalled = true
-            if (onDone) onDone()
+            if (onDone) await onDone()
           }
         } catch (e) {
           console.warn('Parse error:', line)
@@ -97,7 +97,7 @@ export async function streamGameMessage(player_id, message, { onText, onTool, on
     }
   } finally {
     // 스트림이 done 이벤트 없이 끊긴 경우(백엔드 예외 등) 방어 처리
-    if (!doneCalled && onDone) onDone()
+    if (!doneCalled && onDone) await onDone()
   }
 }
 

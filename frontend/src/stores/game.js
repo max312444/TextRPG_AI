@@ -121,15 +121,18 @@ export const useGameStore = defineStore('game', () => {
           }
         },
         async onDone() {
-          const parsed = _parseChoices(gmText)
-          if (parsed.length >= 2) {
-            messages.value[gmIdx].text = _removeChoicesFromText(gmText, parsed)
-            choices.value = parsed
-          } else {
-            choices.value = [{ number: 1, text: '계속 진행한다' }]
+          try {
+            const parsed = _parseChoices(gmText)
+            if (parsed.length >= 2) {
+              messages.value[gmIdx].text = _removeChoicesFromText(gmText, parsed)
+              choices.value = parsed
+            } else {
+              choices.value = [{ number: 1, text: '계속 진행한다' }]
+            }
+            await loadPlayer(player.value.player_id)
+          } finally {
+            isLoading.value = false
           }
-          await loadPlayer(player.value.player_id)
-          isLoading.value = false
         },
       })
     } catch (e) {
@@ -162,10 +165,10 @@ export const useGameStore = defineStore('game', () => {
         if (player.value) player.value.in_battle = true
         lastTurnResult.value = null
         // 조우 로그
-        messages.value.push({ role: 'gm', text: `⚔️ ${b.monster_name}이(가) 나타났다!` })
+        messages.value.push({ role: 'gm', text: `⚔️ ${b.monster_name}이(가) 나타났다!`, type: 'system' })
       } else {
         // 안전 탐험 — 짧은 이벤트 메시지
-        messages.value.push({ role: 'gm', text: `🌲 ${result.message}` })
+        messages.value.push({ role: 'gm', text: `🌲 ${result.message}`, type: 'system' })
         // 짧게 선택지 재제공
         if (choices.value.length === 0) {
           choices.value = [
@@ -194,7 +197,7 @@ export const useGameStore = defineStore('game', () => {
 
       // 전투 로그 메시지 생성 (클라이언트 사이드, LLM 없음)
       const logText = _buildBattleLog(result, action)
-      messages.value.push({ role: 'gm', text: logText })
+      messages.value.push({ role: 'gm', text: logText, type: 'system' })
 
       // 몬스터 HP 업데이트
       if (currentBattle.value) {
@@ -217,8 +220,8 @@ export const useGameStore = defineStore('game', () => {
 
         if (result.result === 'win') {
           const winMsg = _buildVictoryLog(result)
-          messages.value.push({ role: 'gm', text: winMsg })
-          await sendMessage('승리했다. 주변 상황을 묘사하고 다음 선택지를 알려줘.')
+          messages.value.push({ role: 'gm', text: winMsg, type: 'system' })
+          await sendMessage('전투에서 승리했다. 전투는 완전히 끝났다. 승리 후 상황을 짧게 서술하고, 이동·대화·휴식 같은 비전투 선택지 2~3개를 제시해줘. 공격·스킬 사용 등 전투 선택지는 절대 포함하지 마라.')
         } else if (result.result === 'lose') {
           // HP 0 → 게임 오버 플래그. 컴포넌트에서 감지해 메인으로 이동.
           gameOver.value = true
@@ -234,7 +237,7 @@ export const useGameStore = defineStore('game', () => {
         // 배틀이 끝난 상태: 조용히 탐험 화면으로
         await sendMessage('승리했다. 주변 상황을 묘사하고 다음 선택지를 알려줘.')
       } else {
-        messages.value.push({ role: 'gm', text: '⚠️ 잠시 오류가 발생했습니다. 다시 시도해주세요.' })
+        messages.value.push({ role: 'gm', text: '⚠️ 잠시 오류가 발생했습니다. 다시 시도해주세요.', type: 'error' })
       }
     } finally {
       battleLoading.value = false

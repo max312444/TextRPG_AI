@@ -131,7 +131,9 @@
              class="chat-msg" :class="msg.role">
           <div class="chat-label" v-if="msg.role === 'gm'">📜 GM</div>
           <div class="chat-label user-lbl" v-else>⚔️ {{ playerName }}</div>
-          <div class="chat-body" v-html="formatMsg(msg.text)"></div>
+          <div class="chat-body"
+               :class="msg.type === 'system' ? 'msg-system' : msg.type === 'error' ? 'msg-error' : ''"
+               v-html="formatMsg(msg.text)"></div>
         </div>
         <div class="chat-msg gm" v-if="store.isLoading">
           <div class="chat-label">📜 GM</div>
@@ -313,7 +315,16 @@ onMounted(async () => {
 
   if (isNewGame) {
     localStorage.removeItem('is_new_game')
-    await store.sendMessage('게임을 시작한다. 현재 상황과 주변 환경을 짧게 설명해줘.')
+    const p = store.player
+    let startMsg = '게임을 시작한다. 현재 상황과 주변 환경을 짧게 설명해줘.'
+    if (p?.story_config_id === 2) {
+      // 무협: 문파 본산에서 제자로 시작
+      startMsg = `게임을 시작한다. 나는 막 ${p.job_name}에 입문한 신입 제자다. 문파 본산의 분위기와 첫날의 상황을 생생하게 묘사해줘.`
+    } else if (p?.story_config_id === 3) {
+      // 동양 판타지: 수련지에서 시작
+      startMsg = `게임을 시작한다. 나는 ${p.job_name} 수련을 막 시작한 초보 수련자다. 현재 있는 수련지의 분위기와 상황을 묘사해줘.`
+    }
+    await store.sendMessage(startMsg)
   } else {
     await store.loadHistory(player_id)
     if (store.messages.length === 0) {
@@ -659,7 +670,9 @@ function formatMsg(text) {
   border-color: #1e2e50;
   color: #8899cc;
 }
-.typing { color: #5544aa; animation: blink 0.9s infinite; }
+.typing    { color: #5544aa; animation: blink 0.9s infinite; }
+.msg-system { opacity: 0.42; font-size: 0.8rem; border-color: transparent; background: transparent; padding: 0.2rem 0.5rem; }
+.msg-error  { opacity: 0.28; font-size: 0.75rem; border-color: transparent; background: transparent; padding: 0.2rem 0.5rem; }
 @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
 
 /* 액션바 */

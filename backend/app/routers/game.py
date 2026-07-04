@@ -171,9 +171,18 @@ async def api_explore(req: ExploreRequest):
         faction_map = {r["monster_key"]: r["faction"] for r in monster_factions}
 
         ENEMY_FACTIONS = {
+            # 무협
             "정파": {"사파", "마교"},
             "사파": {"정파", "마교"},
             "마교": {"정파", "사파"},
+            # 판타지
+            "왕국": {"어둠"},
+            "길드": {"어둠"},
+            "어둠": {"왕국", "길드"},
+            # 동양 판타지
+            "선계": {"요계"},
+            "인간계": {"요계"},
+            "요계": {"선계", "인간계"},
         }
         allowed = ENEMY_FACTIONS.get(player_faction, set())
         filtered = [
